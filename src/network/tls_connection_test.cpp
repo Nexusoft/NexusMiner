@@ -49,14 +49,16 @@ struct Certificate {
         check(X509_set_issuer_name(cert.get(), subject) == 1, "issuer");
         std::unique_ptr<X509_EXTENSION, decltype(&X509_EXTENSION_free)> san(
             X509V3_EXT_conf_nid(nullptr, nullptr, NID_subject_alt_name,
-                                const_cast<char*>("DNS:node.test,IP:127.0.0.1")), X509_EXTENSION_free);
+                                const_cast<char*>("DNS:node.test,IP:127.0.0.1,IP:::1")), X509_EXTENSION_free);
         check(san && X509_add_ext(cert.get(), san.get(), -1) == 1, "SAN");
         check(X509_sign(cert.get(), key.get(), EVP_sha256()) > 0, "sign");
     }
 };
 
 void run_case(const Certificate& cert, bool trusted, const std::string& name, bool expect_success,
-              int version = TLS1_3_VERSION, bool aes_only = false)
+              int version = TLS1_3_VERSION, bool aes_only = false,
+              const std::string& address = "127.0.0.1",
+              const std::string& failover_address = "", const std::string& override_name = "")
 {
     asio::io_context server_io;
     asio::ssl::context server_ctx(asio::ssl::context::tls_server);
@@ -71,7 +73,7 @@ void run_case(const Certificate& cert, bool trusted, const std::string& name, bo
     check(SSL_CTX_set_cipher_list(server_ctx.native_handle(), aes_only
               ? "ECDHE-ECDSA-AES128-GCM-SHA256"
               : "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256") == 1, "TLS 1.2 ciphers");
-    asio::ip::tcp::acceptor acceptor(server_io, {asio::ip::make_address("127.0.0.1"), 0});
+    asio::ip::tcp::acceptor acceptor(server_io, {asio::ip::make_address(address), 0});
     const auto port = acceptor.local_endpoint().port();
     bool server_received = false;
     std::string negotiated_cipher;
@@ -100,10 +102,12 @@ void run_case(const Certificate& cert, bool trusted, const std::string& name, bo
         check(X509_STORE_add_cert(SSL_CTX_get_cert_store(options.context->get_context().native_handle()),
                                   cert.cert.get()) == 1, "trust anchor");
     options.primary_name = name;
+    options.failover_address = failover_address;
+    options.server_name_override = override_name;
     options.port = port;
     auto component = create_component(io, options);
     auto socket = component->get_socket_factory()->create_socket(
-        Endpoint(Transport_protocol::tcp, "127.0.0.1", 0));
+        Endpoint(Transport_protocol::tcp, address, 0));
     bool connected = false;
     bool failed = false;
     std::string received;
@@ -112,7 +116,7 @@ void run_case(const Certificate& cert, bool trusted, const std::string& name, bo
     timeout->async_wait([&](const asio::error_code& error) {
         if(!error) { failed = true; if(connection) connection->close(); io->stop(); }
     });
-    connection = socket->connect(Endpoint(Transport_protocol::tcp, "127.0.0.1", 8323),
+    connection = socket->connect(Endpoint(Transport_protocol::tcp, address, 8323),
         [&](Result::Code result, Shared_payload&& payload) {
             if(result == Result::connection_ok) {
                 connected = true;
@@ -207,6 +211,12 @@ int main()
         run_case(cert, true, "127.0.0.1", true);
         run_case(cert, false, "node.test", false);
         run_case(cert, true, "wrong.test", false);
+        run_case(cert, true, "wrong.test", true, TLS1_3_VERSION, false,
+                 "::1", "0000:0000:0000:0000:0000:0000:0000:0001");
+        run_case(cert, true, "wrong.test", false, TLS1_3_VERSION, false, "::1", "::2");
+        run_case(cert, true, "node.test", true, TLS1_3_VERSION, false, "::1", "::2");
+        run_case(cert, true, "wrong.test", true, TLS1_3_VERSION, false, "::1", "::1", "node.test");
+        run_case(cert, true, "node.test", false, TLS1_3_VERSION, false, "::1", "::1", "wrong.test");
         run_release_during_read(cert);
         std::cout << "TLS connection tests passed\n";
         return 0;

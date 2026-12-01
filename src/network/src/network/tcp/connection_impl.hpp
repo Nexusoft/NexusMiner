@@ -206,9 +206,13 @@ inline void Connection_impl<ProtocolDescriptionType>::start_tls_handshake()
         *m_asio_socket, m_tls_options.context->get_context());
     std::string address;
     m_remote_endpoint.address(address);
+    asio::error_code failover_error;
+    const auto failover_address = asio::ip::make_address(m_tls_options.failover_address, failover_error);
+    const bool is_failover = !failover_error &&
+        failover_address == get_endpoint_base<Protocol_endpoint>(m_remote_endpoint).address();
     const std::string name = !m_tls_options.server_name_override.empty()
         ? m_tls_options.server_name_override
-        : (address == m_tls_options.failover_address ? address : m_tls_options.primary_name);
+        : (is_failover ? address : m_tls_options.primary_name);
 
     asio::error_code parse_error;
     asio::ip::make_address(name, parse_error);
