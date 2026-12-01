@@ -27,5 +27,7 @@ The node's mining TLS listener requires a persistent certificate and key.
 Its default TLS ports are 9325 for the stateless lane and 8325 for the
 legacy lane. The certificate must be trusted by the miner and match the
 connected host or configured identity override.
+The experimental client and server prefer ChaCha20-Poly1305 and support
+AES-GCM fallback. The negotiated suite depends on both peers.
 
 See [Mutual TLS](mutual-tls.md) for client-certificate authentication.

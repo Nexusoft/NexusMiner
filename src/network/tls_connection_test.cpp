@@ -55,15 +55,26 @@ struct Certificate {
     }
 };
 
-void run_case(const Certificate& cert, bool trusted, const std::string& name, bool expect_success)
+void run_case(const Certificate& cert, bool trusted, const std::string& name, bool expect_success,
+              int version = TLS1_3_VERSION, bool aes_only = false)
 {
     asio::io_context server_io;
     asio::ssl::context server_ctx(asio::ssl::context::tls_server);
     check(SSL_CTX_use_certificate(server_ctx.native_handle(), cert.cert.get()) == 1, "server certificate");
     check(SSL_CTX_use_PrivateKey(server_ctx.native_handle(), cert.key.get()) == 1, "server key");
+    check(SSL_CTX_set_min_proto_version(server_ctx.native_handle(), version) == 1, "minimum version");
+    check(SSL_CTX_set_max_proto_version(server_ctx.native_handle(), version) == 1, "maximum version");
+    SSL_CTX_set_options(server_ctx.native_handle(), SSL_OP_CIPHER_SERVER_PREFERENCE);
+    check(SSL_CTX_set_ciphersuites(server_ctx.native_handle(), aes_only
+              ? "TLS_AES_128_GCM_SHA256"
+              : "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256") == 1, "TLS 1.3 ciphers");
+    check(SSL_CTX_set_cipher_list(server_ctx.native_handle(), aes_only
+              ? "ECDHE-ECDSA-AES128-GCM-SHA256"
+              : "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256") == 1, "TLS 1.2 ciphers");
     asio::ip::tcp::acceptor acceptor(server_io, {asio::ip::make_address("127.0.0.1"), 0});
     const auto port = acceptor.local_endpoint().port();
     bool server_received = false;
+    std::string negotiated_cipher;
     std::thread server([&] {
         asio::ssl::stream<asio::ip::tcp::socket> stream(server_io, server_ctx);
         asio::error_code error;
@@ -71,6 +82,7 @@ void run_case(const Certificate& cert, bool trusted, const std::string& name, bo
         if(error) return;
         stream.handshake(asio::ssl::stream_base::server, error);
         if(error || !expect_success) return;
+        negotiated_cipher = SSL_get_cipher_name(stream.native_handle());
         std::array<char, 4> request{};
         asio::read(stream, asio::buffer(request), error);
         if(error || request != std::array<char, 4>{'p', 'i', 'n', 'g'}) return;
@@ -123,6 +135,11 @@ void run_case(const Certificate& cert, bool trusted, const std::string& name, bo
     check(expect_success ? connected && !failed && received == "pong" && server_received
                          : !connected && failed,
           "TLS case failed");
+    if(expect_success)
+        check(negotiated_cipher == (version == TLS1_3_VERSION
+              ? (aes_only ? "TLS_AES_128_GCM_SHA256" : "TLS_CHACHA20_POLY1305_SHA256")
+              : (aes_only ? "ECDHE-ECDSA-AES128-GCM-SHA256" : "ECDHE-ECDSA-CHACHA20-POLY1305")),
+              "unexpected negotiated cipher");
 }
 
 void run_release_during_read(const Certificate& cert)
@@ -184,6 +201,9 @@ int main()
     try {
         Certificate cert;
         run_case(cert, true, "node.test", true);
+        run_case(cert, true, "node.test", true, TLS1_2_VERSION);
+        run_case(cert, true, "node.test", true, TLS1_3_VERSION, true);
+        run_case(cert, true, "node.test", true, TLS1_2_VERSION, true);
         run_case(cert, true, "127.0.0.1", true);
         run_case(cert, false, "node.test", false);
         run_case(cert, true, "wrong.test", false);
