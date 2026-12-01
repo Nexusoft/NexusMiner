@@ -126,7 +126,43 @@ namespace nexusminer
 
 		// network initialisation
 		m_logger->debug("Initializing network component");
-		m_network_component = network::create_component(m_io_context);
+		network::tls::ClientOptions tls_options;
+		if (m_config.get_enable_tls())
+		{
+			if (!m_config.get_tls_verify_peer())
+			{
+				m_logger->error("[TLS] Peer verification cannot be disabled for mining");
+				return false;
+			}
+			const bool has_cert = !m_config.get_tls_client_cert_path().empty();
+			const bool has_key = !m_config.get_tls_client_key_path().empty();
+			if (has_cert != has_key)
+			{
+				m_logger->error("[TLS] Client certificate and key must be configured together");
+				return false;
+			}
+			try
+			{
+				tls_options.context = std::make_shared<network::tls::TlsContext>(
+					network::tls::TlsContext::Mode::CLIENT);
+				if (!tls_options.context->configure_client(m_config.get_tls_ca_cert_path(), true) ||
+				    (has_cert && !tls_options.context->configure_client_certificate(
+				        m_config.get_tls_client_cert_path(), m_config.get_tls_client_key_path(),
+				        m_config.get_tls_client_key_password())))
+					return false;
+			}
+			catch (const std::exception& e)
+			{
+				m_logger->error("[TLS] Failed to initialize mining TLS: {}", e.what());
+				return false;
+			}
+			tls_options.port = m_config.get_ssl_port();
+			tls_options.primary_name = m_config.get_wallet_ip();
+			tls_options.failover_address = m_config.get_failover_wallet_ip();
+			tls_options.server_name_override = m_config.get_tls_server_name();
+			m_logger->info("[TLS] Mining connections require authenticated TLS");
+		}
+		m_network_component = network::create_component(m_io_context, std::move(tls_options));
 		
 		m_logger->debug("Getting local IP address");
 		auto const local_endpoint = get_local_ip();

@@ -35,7 +35,7 @@ namespace config
 		, m_tritium_genesis{""}
 		, m_keepalive_interval{24}  // Default: 1 ping per day
 		, m_enable_chacha20_wrapping{true}  // ALWAYS ON - Core security implementation
-		, m_enable_tls{false}  // Default: auto-detect based on connection
+		, m_enable_tls{false}  // TLS is opt-in
 		, m_ssl_port{0}  // Default: no dedicated SSL port; use m_port
 		, m_tls_ca_cert_path{""}  // Default: use system CA bundle
 		, m_tls_verify_peer{true}  // Default: always verify peer
@@ -276,8 +276,8 @@ namespace config
 			}
 			else
 			{
-				// Default: use wallet_ip as server name
-				m_tls_server_name = m_wallet_ip;
+				// Resolve the expected identity per connection, including failover.
+				m_tls_server_name.clear();
 			}
 			
 			// Mutual TLS (client certificate) configuration

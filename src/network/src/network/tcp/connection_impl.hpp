@@ -4,12 +4,16 @@
 #include "asio/io_service.hpp"
 #include "asio/write.hpp"
 #include "network/connection.hpp"
+#include "network/tls/client_options.hpp"
 #include "network/tcp/protocol_description.hpp"
 #include "LLP/llp_logging.hpp"
 #include "protocol_lane.hpp"
 #include <spdlog/spdlog.h>
 #include <queue>
 #include <memory>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <openssl/x509v3.h>
 
 namespace nexusminer {
 namespace network {
@@ -27,9 +31,11 @@ class Connection_impl
 
 public:
     Connection_impl(std::shared_ptr<::asio::io_context> io_context,
-                    Endpoint remote_endpoint, Endpoint local_endpoint, Connection::Handler handler);
+                    Endpoint remote_endpoint, Endpoint local_endpoint, Connection::Handler handler,
+                    tls::ClientOptions tls_options = {});
     Connection_impl(std::shared_ptr<::asio::io_context> io_context,
                     std::shared_ptr<Protocol_socket> asio_socket, Endpoint remote_endpoint);
+    ~Connection_impl() override;
 
     // no copies
     Connection_impl(const Connection_impl&) = delete;
@@ -56,6 +62,8 @@ private:
     Result::Code initialise_socket();
     void transmit_trigger();
     void receive();
+    void receive_tls();
+    void start_tls_handshake();
     EmptyReadAction classify_empty_read();
     void change(Result::Code code);
     void close_internal(Result::Code code);
@@ -66,6 +74,9 @@ private:
 
     std::shared_ptr<::asio::io_context> m_io_context;
     std::shared_ptr<Protocol_socket> m_asio_socket;
+    tls::ClientOptions m_tls_options;
+    std::shared_ptr<asio::ssl::stream<Protocol_socket&>> m_tls_stream;
+    std::unique_ptr<asio::steady_timer> m_handshake_timer;
     Endpoint m_remote_endpoint;
     Endpoint m_local_endpoint;
     std::queue<Shared_payload> m_tx_queue;
@@ -78,9 +89,10 @@ private:
 template<typename ProtocolDescriptionType>
 inline Connection_impl<ProtocolDescriptionType>::Connection_impl(
     std::shared_ptr<::asio::io_context> io_context, Endpoint remote_endpoint,
-    Endpoint local_endpoint, Connection::Handler handler)
+    Endpoint local_endpoint, Connection::Handler handler, tls::ClientOptions tls_options)
     : m_io_context{std::move(io_context)}
     , m_asio_socket{std::make_shared<Protocol_socket>(*m_io_context)}
+    , m_tls_options{std::move(tls_options)}
     , m_remote_endpoint{std::move(remote_endpoint)}
     , m_local_endpoint{std::move(local_endpoint)}
     , m_tx_queue{}
@@ -103,6 +115,14 @@ inline Connection_impl<ProtocolDescriptionType>::Connection_impl(
     , m_logger{spdlog::get("logger")}
     , m_protocol_lane{determine_lane_from_port(m_remote_endpoint.port())}
 {
+}
+
+template<typename ProtocolDescriptionType>
+inline Connection_impl<ProtocolDescriptionType>::~Connection_impl()
+{
+    ::asio::error_code error;
+    if(m_asio_socket)
+        m_asio_socket->close(error);
 }
 
 template<typename ProtocolDescriptionType>
@@ -153,7 +173,10 @@ inline Result::Code Connection_impl<ProtocolDescriptionType>::connect()
     }
 
     std::weak_ptr<Connection_impl<ProtocolDescriptionType>> weak_self = this->shared_from_this();
-    this->m_asio_socket->async_connect(get_endpoint_base<Protocol_endpoint>(m_remote_endpoint),
+    auto endpoint = get_endpoint_base<Protocol_endpoint>(m_remote_endpoint);
+    if(m_tls_options.context && m_tls_options.port != 0)
+        endpoint.port(m_tls_options.port);
+    this->m_asio_socket->async_connect(endpoint,
                                        [weak_self](::asio::error_code const& error)
 	{
 		auto self = weak_self.lock();
@@ -161,7 +184,10 @@ inline Result::Code Connection_impl<ProtocolDescriptionType>::connect()
 		{
             if (!error) 
             {
-                self->change(Result::Code::connection_ok);
+                if(self->m_tls_options.context)
+                    self->start_tls_handshake();
+                else
+                    self->change(Result::Code::connection_ok);
             }
             else 
             {
@@ -174,8 +200,97 @@ inline Result::Code Connection_impl<ProtocolDescriptionType>::connect()
 }
 
 template<typename ProtocolDescriptionType>
+inline void Connection_impl<ProtocolDescriptionType>::start_tls_handshake()
+{
+    m_tls_stream = std::make_shared<asio::ssl::stream<Protocol_socket&>>(
+        *m_asio_socket, m_tls_options.context->get_context());
+    std::string address;
+    m_remote_endpoint.address(address);
+    const std::string name = !m_tls_options.server_name_override.empty()
+        ? m_tls_options.server_name_override
+        : (address == m_tls_options.failover_address ? address : m_tls_options.primary_name);
+
+    asio::error_code parse_error;
+    asio::ip::make_address(name, parse_error);
+    SSL* ssl = m_tls_stream->native_handle();
+    X509_VERIFY_PARAM* param = SSL_get0_param(ssl);
+    X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+    const bool is_ip = !parse_error;
+    const bool valid_name = !name.empty() &&
+        (is_ip ? X509_VERIFY_PARAM_set1_ip_asc(param, name.c_str()) == 1
+               : X509_VERIFY_PARAM_set1_host(param, name.c_str(), name.size()) == 1 &&
+                 SSL_set_tlsext_host_name(ssl, name.c_str()) == 1);
+    if(!valid_name)
+    {
+        if(m_logger) m_logger->error("[TLS] Failed to configure server identity verification");
+        change(Result::Code::connection_error);
+        return;
+    }
+
+    m_handshake_timer = std::make_unique<asio::steady_timer>(*m_io_context);
+    m_handshake_timer->expires_after(std::chrono::seconds(10));
+    m_handshake_timer->async_wait([weak_self = get_weak_self()](const asio::error_code& error) {
+        if(!error)
+            if(auto self = weak_self.lock())
+            {
+                if(self->m_logger) self->m_logger->error("[TLS] Handshake timed out");
+                self->change(Result::Code::connection_error);
+            }
+    });
+    // Keep the stream and its referenced socket alive until each operation completes.
+    m_tls_stream->async_handshake(asio::ssl::stream_base::client,
+        [weak_self = get_weak_self(), stream = m_tls_stream, socket = m_asio_socket](const asio::error_code& error) {
+            auto self = weak_self.lock();
+            if(!self || !self->m_connection_handler) return;
+            self->m_handshake_timer->cancel();
+            if(error)
+            {
+                if(self->m_logger) self->m_logger->error("[TLS] Handshake or certificate verification failed: {}", error.message());
+                self->change(Result::Code::connection_error);
+                return;
+            }
+            self->change(Result::Code::connection_ok);
+        });
+}
+
+template<typename ProtocolDescriptionType>
+inline void Connection_impl<ProtocolDescriptionType>::receive_tls()
+{
+    auto buffer = std::make_shared<Payload>(16384);
+    m_tls_stream->async_read_some(asio::buffer(*buffer),
+        [weak_self = get_weak_self(), buffer, stream = m_tls_stream, socket = m_asio_socket](const asio::error_code& error, std::size_t count) mutable {
+            auto self = weak_self.lock();
+            if(!self || !self->m_connection_handler) return;
+            if(error || count == 0)
+            {
+                if(self->m_logger && error != asio::error::operation_aborted)
+                    self->m_logger->warn("[TLS] Receive failed: {}", error.message());
+                self->change(Result::Code::connection_aborted);
+                return;
+            }
+            buffer->resize(count);
+            try
+            {
+                self->m_connection_handler(Result::receive_ok, std::move(buffer));
+            }
+            catch(const std::exception& ex)
+            {
+                if(self->m_logger) self->m_logger->error("[TLS] Receive handler failed: {}", ex.what());
+                self->close_internal(Result::Code::connection_closed);
+                return;
+            }
+            if(self->m_connection_handler) self->receive_tls();
+        });
+}
+
+template<typename ProtocolDescriptionType>
 inline void Connection_impl<ProtocolDescriptionType>::receive()
 {
+    if(m_tls_stream)
+    {
+        receive_tls();
+        return;
+    }
     m_asio_socket->async_receive(asio::null_buffers(), [weak_self = get_weak_self()](auto error, auto) 
 	{        
         auto self = weak_self.lock();
@@ -491,7 +606,8 @@ inline void Connection_impl<ProtocolDescriptionType>::change(Result::Code code)
             close_internal(Result::Code::connection_closed);
             return;
         }
-        receive();
+        if(m_connection_handler)
+            receive();
     }
     else 
     {
@@ -707,9 +823,9 @@ void Connection_impl<ProtocolDescriptionType>::transmit_trigger()
         }
     }
     
-    ::asio::async_write(*m_asio_socket, ::asio::buffer(*payload, payload->size()),
+    auto completion =
         // don't forget to keep the payload until transmission has been completed!!!
-        [weak_self = get_weak_self(), payload](const ::asio::error_code& error, std::size_t /*bytes_transferred*/) 
+        [weak_self = get_weak_self(), payload, stream = m_tls_stream, socket = m_asio_socket](const ::asio::error_code& error, std::size_t /*bytes_transferred*/)
         {
             auto self = weak_self.lock();
             if (!self)
@@ -751,7 +867,11 @@ void Connection_impl<ProtocolDescriptionType>::transmit_trigger()
             {
                 self->transmit_trigger();
             }
-        });
+        };
+    if(m_tls_stream)
+        ::asio::async_write(*m_tls_stream, ::asio::buffer(*payload), std::move(completion));
+    else
+        ::asio::async_write(*m_asio_socket, ::asio::buffer(*payload), std::move(completion));
 }
 
 template<typename ProtocolDescriptionType>
@@ -765,6 +885,8 @@ inline void Connection_impl<ProtocolDescriptionType>::close_internal(Result::Cod
 {
     if (m_connection_handler) 
     {
+        if(m_handshake_timer)
+            m_handshake_timer->cancel();
         if (m_asio_socket->is_open()) 
         {
             ::asio::error_code error;

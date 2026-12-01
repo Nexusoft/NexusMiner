@@ -12,3 +12,7 @@ target_include_directories(network
 )
 
 target_link_libraries(network NexusMiner_platform asio spdlog ${OPENSSL_LIBRARIES})
+
+add_nexusminer_test(NAME tls_connection_test
+    SOURCES tls_connection_test.cpp
+    LINK_LIBS network asio spdlog ${OPENSSL_LIBRARIES})

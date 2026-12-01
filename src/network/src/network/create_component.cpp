@@ -8,10 +8,10 @@
 namespace nexusminer {
 namespace network {
 
-Component::Uptr create_component(std::shared_ptr<asio::io_context> io_context)
+Component::Uptr create_component(std::shared_ptr<asio::io_context> io_context, tls::ClientOptions tls_options)
 {
     assert(io_context);
-    return std::make_unique<Component_impl>(std::move(io_context));
+    return std::make_unique<Component_impl>(std::move(io_context), std::move(tls_options));
 }
 
 } 
