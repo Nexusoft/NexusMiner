@@ -123,6 +123,7 @@ void run_case(const Certificate& cert, bool trusted, const std::string& name, bo
         Endpoint(Transport_protocol::tcp, address, 0));
     bool connected = false;
     bool failed = false;
+    bool rejected_after_failure = false;
     std::string received;
     Connection::Sptr connection;
     auto timeout = std::make_shared<asio::steady_timer>(*io, std::chrono::seconds(5));
@@ -142,7 +143,10 @@ void run_case(const Certificate& cert, bool trusted, const std::string& name, bo
                     connection->close();
                 }
             } else {
-                if(!connected) failed = true;
+                if(!connected) {
+                    failed = true;
+                    rejected_after_failure = !connection->transmit(std::make_shared<Payload>(Payload{'x'}));
+                }
                 timeout->cancel();
             }
         });
@@ -150,13 +154,82 @@ void run_case(const Certificate& cert, bool trusted, const std::string& name, bo
     io->run();
     server.join();
     check(expect_success ? connected && !failed && received == "pong" && server_received
-                         : !connected && failed,
+                         : !connected && failed && rejected_after_failure,
           "TLS case failed");
     if(expect_success)
         check(negotiated_cipher == (version == TLS1_3_VERSION
               ? (aes_only ? "TLS_AES_128_GCM_SHA256" : "TLS_CHACHA20_POLY1305_SHA256")
               : (aes_only ? "ECDHE-ECDSA-AES128-GCM-SHA256" : "ECDHE-ECDSA-CHACHA20-POLY1305")),
               "unexpected negotiated cipher");
+}
+
+void run_early_transmit(const Certificate& cert, bool before_connect)
+{
+    auto io = std::make_shared<asio::io_context>();
+    asio::ssl::context server_ctx(asio::ssl::context::tls_server);
+    check(SSL_CTX_use_certificate(server_ctx.native_handle(), cert.cert.get()) == 1, "server certificate");
+    check(SSL_CTX_use_PrivateKey(server_ctx.native_handle(), cert.key.get()) == 1, "server key");
+    asio::ip::tcp::acceptor acceptor(*io, {asio::ip::make_address("127.0.0.1"), 0});
+    auto stream = std::make_shared<asio::ssl::stream<asio::ip::tcp::socket>>(*io, server_ctx);
+
+    tls::ClientOptions options;
+    options.context = std::make_shared<tls::TlsContext>(tls::TlsContext::Mode::CLIENT);
+    check(options.context->configure_client("", true), "client configuration");
+    check(X509_STORE_add_cert(SSL_CTX_get_cert_store(options.context->get_context().native_handle()),
+                              cert.cert.get()) == 1, "trust anchor");
+    options.primary_name = "node.test";
+    options.port = acceptor.local_endpoint().port();
+    auto component = create_component(io, options);
+    auto socket = component->get_socket_factory()->create_socket(
+        Endpoint(Transport_protocol::tcp, "127.0.0.1", 0));
+    auto early_payload = std::make_shared<Payload>(Payload{'e','a','r','l','y'});
+    Connection::Sptr connection;
+    bool early_rejected = false;
+    bool connected = false;
+    bool sent = false;
+    bool received = false;
+    bool timed_out = false;
+    std::array<char, 4> request{};
+    asio::steady_timer timeout(*io, std::chrono::seconds(5));
+    timeout.async_wait([&](const asio::error_code& error) {
+        if(!error) {
+            timed_out = true;
+            if(connection) connection->close();
+            asio::error_code ignored;
+            stream->next_layer().close(ignored);
+        }
+    });
+    connection = socket->connect(Endpoint(Transport_protocol::tcp, "127.0.0.1", 8323),
+        [&](Result::Code result, Shared_payload&&) {
+            if(result == Result::connection_ok) {
+                connected = true;
+                sent = connection->transmit(std::make_shared<Payload>(Payload{'p','i','n','g'}));
+            }
+        });
+    check(connection != nullptr, "connect start");
+    if(before_connect)
+        early_rejected = !connection->transmit(early_payload);
+
+    acceptor.accept(stream->next_layer());
+    stream->next_layer().async_wait(asio::ip::tcp::socket::wait_read, [&](const asio::error_code& error) {
+        if(error) return;
+        if(!before_connect)
+            early_rejected = !connection->transmit(early_payload);
+        stream->async_handshake(asio::ssl::stream_base::server, [&](const asio::error_code& handshake_error) {
+            if(handshake_error) return;
+            asio::async_read(*stream, asio::buffer(request), [&](const asio::error_code& read_error, std::size_t) {
+                received = !read_error && request == std::array<char, 4>{'p','i','n','g'};
+                timeout.cancel();
+                connection->close();
+                asio::error_code ignored;
+                stream->next_layer().close(ignored);
+            });
+        });
+    });
+    io->run();
+    check(early_rejected && connected && sent && received && !timed_out,
+          before_connect ? "transmit before connect" : "transmit during TLS handshake");
+    check(!connection->transmit(early_payload), "transmit after close");
 }
 
 void run_release_during_read(const Certificate& cert)
@@ -235,6 +308,8 @@ int main()
         run_case(cert, true, "node.test", true, TLS1_2_VERSION, false, "127.0.0.1", "", "", &client, &client);
         run_case(cert, true, "node.test", false, TLS1_2_VERSION, false, "127.0.0.1", "", "", &client);
         run_case(cert, true, "node.test", false, TLS1_2_VERSION, false, "127.0.0.1", "", "", &client, &other);
+        run_early_transmit(cert, true);
+        run_early_transmit(cert, false);
         run_release_during_read(cert);
         std::cout << "TLS connection tests passed\n";
         return 0;

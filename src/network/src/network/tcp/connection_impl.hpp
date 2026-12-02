@@ -77,6 +77,7 @@ private:
     tls::ClientOptions m_tls_options;
     std::shared_ptr<asio::ssl::stream<Protocol_socket&>> m_tls_stream;
     std::unique_ptr<asio::steady_timer> m_handshake_timer;
+    bool m_tls_authenticated{false};
     Endpoint m_remote_endpoint;
     Endpoint m_local_endpoint;
     std::queue<Shared_payload> m_tx_queue;
@@ -253,6 +254,7 @@ inline void Connection_impl<ProtocolDescriptionType>::start_tls_handshake()
                 self->change(Result::Code::connection_error);
                 return;
             }
+            self->m_tls_authenticated = true;
             self->change(Result::Code::connection_ok);
         });
 }
@@ -641,13 +643,22 @@ bool Connection_impl<ProtocolDescriptionType>::transmit(Shared_payload tx_buffer
         }
         return false;
     }
-    
+
     // Early-return if socket is null
     if (!m_asio_socket)
     {
         if (m_logger)
         {
             m_logger->error("[LLP SEND] Cannot transmit - socket is null");
+        }
+        return false;
+    }
+
+    if (m_tls_options.context && !m_tls_authenticated)
+    {
+        if (m_logger)
+        {
+            m_logger->warn("[TLS] Cannot transmit before the authenticated handshake completes");
         }
         return false;
     }
@@ -889,6 +900,7 @@ inline void Connection_impl<ProtocolDescriptionType>::close_internal(Result::Cod
 {
     if (m_connection_handler) 
     {
+        m_tls_authenticated = false;
         if(m_handshake_timer)
             m_handshake_timer->cancel();
         if (m_asio_socket->is_open()) 
