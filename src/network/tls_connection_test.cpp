@@ -26,7 +26,7 @@ struct Certificate {
     std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key{nullptr, EVP_PKEY_free};
     std::unique_ptr<X509, decltype(&X509_free)> cert{nullptr, X509_free};
 
-    Certificate()
+    explicit Certificate(const char* common_name = "node.test")
     {
         std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> ctx(
             EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr), EVP_PKEY_CTX_free);
@@ -44,7 +44,7 @@ struct Certificate {
         check(X509_set_pubkey(cert.get(), key.get()) == 1, "public key");
         X509_NAME* subject = X509_get_subject_name(cert.get());
         check(X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC,
-                                        reinterpret_cast<const unsigned char*>("node.test"), -1, -1, 0) == 1,
+                                        reinterpret_cast<const unsigned char*>(common_name), -1, -1, 0) == 1,
               "subject");
         check(X509_set_issuer_name(cert.get(), subject) == 1, "issuer");
         std::unique_ptr<X509_EXTENSION, decltype(&X509_EXTENSION_free)> san(
@@ -58,7 +58,8 @@ struct Certificate {
 void run_case(const Certificate& cert, bool trusted, const std::string& name, bool expect_success,
               int version = TLS1_3_VERSION, bool aes_only = false,
               const std::string& address = "127.0.0.1",
-              const std::string& failover_address = "", const std::string& override_name = "")
+              const std::string& failover_address = "", const std::string& override_name = "",
+              const Certificate* client_ca = nullptr, const Certificate* client_identity = nullptr)
 {
     asio::io_context server_io;
     asio::ssl::context server_ctx(asio::ssl::context::tls_server);
@@ -66,6 +67,12 @@ void run_case(const Certificate& cert, bool trusted, const std::string& name, bo
     check(SSL_CTX_use_PrivateKey(server_ctx.native_handle(), cert.key.get()) == 1, "server key");
     check(SSL_CTX_set_min_proto_version(server_ctx.native_handle(), version) == 1, "minimum version");
     check(SSL_CTX_set_max_proto_version(server_ctx.native_handle(), version) == 1, "maximum version");
+    if(client_ca)
+    {
+        check(X509_STORE_add_cert(SSL_CTX_get_cert_store(server_ctx.native_handle()),
+                                  client_ca->cert.get()) == 1, "client trust anchor");
+        SSL_CTX_set_verify(server_ctx.native_handle(), SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
+    }
     SSL_CTX_set_options(server_ctx.native_handle(), SSL_OP_CIPHER_SERVER_PREFERENCE);
     check(SSL_CTX_set_ciphersuites(server_ctx.native_handle(), aes_only
               ? "TLS_AES_128_GCM_SHA256"
@@ -101,6 +108,12 @@ void run_case(const Certificate& cert, bool trusted, const std::string& name, bo
     if(trusted)
         check(X509_STORE_add_cert(SSL_CTX_get_cert_store(options.context->get_context().native_handle()),
                                   cert.cert.get()) == 1, "trust anchor");
+    if(client_identity)
+    {
+        auto* ctx = options.context->get_context().native_handle();
+        check(SSL_CTX_use_certificate(ctx, client_identity->cert.get()) == 1, "client certificate");
+        check(SSL_CTX_use_PrivateKey(ctx, client_identity->key.get()) == 1, "client key");
+    }
     options.primary_name = name;
     options.failover_address = failover_address;
     options.server_name_override = override_name;
@@ -217,6 +230,11 @@ int main()
         run_case(cert, true, "node.test", true, TLS1_3_VERSION, false, "::1", "::2");
         run_case(cert, true, "wrong.test", true, TLS1_3_VERSION, false, "::1", "::1", "node.test");
         run_case(cert, true, "node.test", false, TLS1_3_VERSION, false, "::1", "::1", "wrong.test");
+        Certificate client("miner.test");
+        Certificate other("other-miner.test");
+        run_case(cert, true, "node.test", true, TLS1_2_VERSION, false, "127.0.0.1", "", "", &client, &client);
+        run_case(cert, true, "node.test", false, TLS1_2_VERSION, false, "127.0.0.1", "", "", &client);
+        run_case(cert, true, "node.test", false, TLS1_2_VERSION, false, "127.0.0.1", "", "", &client, &other);
         run_release_during_read(cert);
         std::cout << "TLS connection tests passed\n";
         return 0;
