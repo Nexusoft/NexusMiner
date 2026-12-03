@@ -90,10 +90,10 @@ private:
 template<typename ProtocolDescriptionType>
 inline Connection_impl<ProtocolDescriptionType>::Connection_impl(
     std::shared_ptr<::asio::io_context> io_context, Endpoint remote_endpoint,
-    Endpoint local_endpoint, Connection::Handler handler, tls::ClientOptions tls_options)
+    Endpoint local_endpoint, Connection::Handler handler, const tls::ClientOptions& tls_options)
     : m_io_context{std::move(io_context)}
     , m_asio_socket{std::make_shared<Protocol_socket>(*m_io_context)}
-    , m_tls_options{std::move(tls_options)}
+    , m_tls_options{tls_options}
     , m_remote_endpoint{std::move(remote_endpoint)}
     , m_local_endpoint{std::move(local_endpoint)}
     , m_tx_queue{}

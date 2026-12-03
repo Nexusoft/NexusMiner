@@ -17,7 +17,7 @@ class Socket_impl : public Socket, public std::enable_shared_from_this<Socket_im
 {
 public:
     Socket_impl(std::shared_ptr<asio::io_context> io_context, Endpoint local_endpoint,
-                tls::ClientOptions tls_options = {});
+                tls::ClientOptions const& tls_options = {});
 
     Connection::Sptr connect(Endpoint destination, Connection::Handler handler) override;
     Result::Code listen(Connect_handler handler) override;
@@ -35,10 +35,10 @@ protected:
 
 template<typename ProtocolDescriptionType>
 inline Socket_impl<ProtocolDescriptionType>::Socket_impl(
-    std::shared_ptr<asio::io_context> io_context, Endpoint local_endpoint, tls::ClientOptions tls_options)
+    std::shared_ptr<asio::io_context> io_context, Endpoint local_endpoint, tls::ClientOptions const& tls_options)
     : m_io_context{std::move(io_context)}
     , m_local_endpoint{std::move(local_endpoint)}
-    , m_tls_options{std::move(tls_options)}
+    , m_tls_options{tls_options}
     , m_acceptor{*m_io_context }
 {
 }
