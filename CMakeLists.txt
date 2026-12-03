@@ -276,7 +276,7 @@ if(WITH_GPU_CUDA)
 endif()
 
 
-target_link_libraries(NexusMiner ${OPENSSL_LIBRARIES})
+target_link_libraries(NexusMiner OpenSSL::SSL OpenSSL::Crypto)
 target_link_libraries(NexusMiner Threads::Threads)
 
 # SIM Link DualConnectionManager unit test

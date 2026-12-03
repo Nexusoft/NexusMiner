@@ -11,8 +11,8 @@ target_include_directories(network
         ${CMAKE_SOURCE_DIR}/src
 )
 
-target_link_libraries(network NexusMiner_platform asio spdlog ${OPENSSL_LIBRARIES})
+target_link_libraries(network NexusMiner_platform asio spdlog OpenSSL::SSL OpenSSL::Crypto)
 
 add_nexusminer_test(NAME tls_connection_test
     SOURCES tls_connection_test.cpp
-    LINK_LIBS network asio spdlog ${OPENSSL_LIBRARIES})
+    LINK_LIBS network asio spdlog OpenSSL::SSL OpenSSL::Crypto)
