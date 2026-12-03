@@ -108,6 +108,10 @@ jobs:
         if: matrix.config.preset == 'debug' || matrix.config.preset == 'release' || matrix.config.preset == 'gpu-host-stubs'
         run: ctest --preset ${{ matrix.config.preset }} --output-on-failure
 
+      - name: Run Windows tests
+        if: matrix.config.preset == 'windows-msvc'
+        run: ctest --test-dir build/windows-msvc -C Release --output-on-failure --timeout 120
+
       - name: Upload build artifacts
         if: matrix.config.preset == 'release' || matrix.config.preset == 'macos'
         uses: actions/upload-artifact@v4
