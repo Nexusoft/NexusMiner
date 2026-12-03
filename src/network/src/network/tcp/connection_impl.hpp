@@ -32,7 +32,7 @@ class Connection_impl
 public:
     Connection_impl(std::shared_ptr<::asio::io_context> io_context,
                     Endpoint remote_endpoint, Endpoint local_endpoint, Connection::Handler handler,
-                    tls::ClientOptions tls_options = {});
+                    const tls::ClientOptions& tls_options = {});
     Connection_impl(std::shared_ptr<::asio::io_context> io_context,
                     std::shared_ptr<Protocol_socket> asio_socket, Endpoint remote_endpoint);
     ~Connection_impl() override;
