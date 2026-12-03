@@ -42,11 +42,13 @@ struct Certificate {
         X509_gmtime_adj(X509_getm_notBefore(cert.get()), -60);
         X509_gmtime_adj(X509_getm_notAfter(cert.get()), 3600);
         check(X509_set_pubkey(cert.get(), key.get()) == 1, "public key");
-        X509_NAME* subject = X509_get_subject_name(cert.get());
-        check(X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC,
+        std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)> subject(X509_NAME_new(), X509_NAME_free);
+        check(subject != nullptr, "subject allocation");
+        check(X509_NAME_add_entry_by_txt(subject.get(), "CN", MBSTRING_ASC,
                                         reinterpret_cast<const unsigned char*>(common_name), -1, -1, 0) == 1,
               "subject");
-        check(X509_set_issuer_name(cert.get(), subject) == 1, "issuer");
+        check(X509_set_subject_name(cert.get(), subject.get()) == 1, "set subject");
+        check(X509_set_issuer_name(cert.get(), subject.get()) == 1, "issuer");
         std::unique_ptr<X509_EXTENSION, decltype(&X509_EXTENSION_free)> san(
             X509V3_EXT_conf_nid(nullptr, nullptr, NID_subject_alt_name,
                                 const_cast<char*>("DNS:node.test,IP:127.0.0.1,IP:::1")), X509_EXTENSION_free);
