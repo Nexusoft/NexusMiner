@@ -35,3 +35,14 @@ The experimental client and server prefer ChaCha20-Poly1305 and support
 AES-GCM fallback. The negotiated suite depends on both peers.
 
 See [Mutual TLS](mutual-tls.md) for client-certificate authentication.
+
+## Certificate-free solo mining transport
+
+The separate Noise transport foundation is available for interoperability
+testing, but is not yet used by the live miner. With the matching LLL-TAO
+transport checkout and a Rust and C++ toolchain, run
+`bash scripts/test-mining-noise.sh /path/to/LLL-TAO` from NexusMiner. The
+check uses the node's shared Noise library and the miner's C++ adapter to
+exercise both mining lanes, stable node identity, independent connections and
+pin mismatch rejection. No mining TLS configuration or certificates are needed
+for this check.
