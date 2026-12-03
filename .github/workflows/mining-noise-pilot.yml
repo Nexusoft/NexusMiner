@@ -1,8 +1,8 @@
 name: Mining Noise pilot
 
 on:
-  push:
-    branches: [copilot/mining-noise-miner-socket]
+  pull_request:
+    branches: [MINER, copilot/mining-noise-miner-foundation]
   workflow_dispatch:
 
 permissions:
@@ -10,11 +10,13 @@ permissions:
 
 jobs:
   linux:
+    if: github.event_name == 'workflow_dispatch' || (github.head_ref == 'copilot/mining-noise-miner-socket' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -36,16 +38,22 @@ jobs:
         run: |
           export RUSTUP_TOOLCHAIN=stable
           cmake -S . -B build/noise -G Ninja -DCMAKE_BUILD_TYPE=Release -DWITH_PRIME=ON \
+            -DBUILD_SHARED_LIBS=OFF -DSPDLOG_BUILD_SHARED=OFF -DCMAKE_SKIP_RPATH=ON \
             -DNEXUSMINER_NOISE_CORE_SOURCE="$PWD/core"
           cmake --build build/noise --parallel "$(nproc)"
-          ctest --test-dir build/noise --output-on-failure
+          ctest --test-dir build/noise --output-on-failure --timeout 120
           bash scripts/test-mining-noise.sh "$PWD/core"
           python3 scripts/test-mining-noise-live.py core/nexus build/noise/NexusMiner
       - name: Package matching binaries
         run: |
           mkdir artifacts
-          tar -czf artifacts/nexus-node-noise-linux-x86_64.tar.gz -C core nexus
-          tar -czf artifacts/NexusMiner-cpu-prime-noise-linux-x86_64.tar.gz -C build/noise NexusMiner
+          tar -czf artifacts/nexus-node-noise-linux-x86_64.tar.gz -C core nexus LICENSE
+          tar -czf artifacts/NexusMiner-cpu-prime-noise-linux-x86_64.tar.gz \
+            -C "$PWD/build/noise" NexusMiner -C "$PWD" COPYING
+          {
+            printf 'Node source: https://github.com/NamecoinGithub/LLL-TAO/tree/%s\n' "$(git -C core rev-parse HEAD)"
+            printf 'Miner source: https://github.com/NamecoinGithub/NexusMiner/tree/%s\n' "$(git rev-parse HEAD)"
+          } > artifacts/BUILD-INFO
           (cd artifacts && sha256sum ./*.tar.gz > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

@@ -93,7 +93,7 @@ def start_node(binary, work, env, name, ports, public_key):
     data.mkdir(exist_ok=True, mode=0o700)
     args = [
         f"-datadir={data}", "-testnet=1", "-regtest=1", "-nodns=1", "-seedconnect=0",
-        "-manager=0", "-listen=0", "-lookup=0", "-mining=1", "-miningnoise=1",
+        "-manager=0", "-listen=0", "-lookup=0", "-sync=0", "-mining=1", "-miningnoise=1",
         "-miningthreads=1", "-verbose=2", f"-miningport={stateless}", f"-legacyminingport={legacy}",
         f"-llpallowip={HOST}:{legacy}", f"-llpallowip={HOST}:{stateless}", f"-minerallowkey={public_key}",
     ]
@@ -132,7 +132,7 @@ def run(node, miner):
         if not (public and private):
             raise AssertionError("miner did not produce both Falcon keys")
 
-        with start_node(node, work, env, "node", ports, public[1]):
+        with start_node(node, work, env, "node", ports, public[1]) as (node_child, node_log):
             plaintext_is_rejected(ports[0])
             for name, port in zip(("legacy", "stateless"), ports):
                 config = work / f"{name}.config"
@@ -140,6 +140,7 @@ def run(node, miner):
                 with process(miner, [str(config)], work, name, env) as (child, log):
                     wait_falcon_exchange(child, log)
                     wait_log(child, log, "First-use server key")
+                    wait_log(node_child, node_log, "Genesis not found on blockchain")
 
         with start_node(node, work, env, "node", ports, public[1]):
             with process(miner, [str(work / "legacy.config")], work, "reconnect", env) as (child, log):
