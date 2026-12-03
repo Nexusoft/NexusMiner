@@ -47,8 +47,8 @@ extension map, performance tables, and ecosystem status.
 | Layer | Algorithm | Notes |
 |-------|-----------|-------|
 | Authentication | Falcon-1024 | 256-bit post-quantum, session disposable |
-| Session encryption | ChaCha20-Poly1305 | Always-on, hardware-accelerated on RISC-V (Zbkb/Zbkc) and optimized on x86 via SSSE3/AVX2 implementations |
-| Remote transport | Secure tunnel required | Mining connections do not use the configured TLS settings |
+| Legacy packet wrapping | ChaCha20-Poly1305 | The key is derived from the transmitted genesis value and is not secret |
+| Remote transport | Secure tunnel required | Native mining TLS is experimental and not ready for deployment |
 | Quantum resistance | Falcon-512 / 1024 | Falcon-1024 default (2× stronger) |
 
 See [docs/current/security/security-overview.md](docs/current/security/security-overview.md).
@@ -68,7 +68,7 @@ See [docs/current/security/security-overview.md](docs/current/security/security-
 | **Config reference** | [docs/reference/nexus.conf.md](docs/reference/nexus.conf.md) | All config options |
 | **Authentication** | [docs/current/authentication/falcon-integration.md](docs/current/authentication/falcon-integration.md) | Falcon-1024 setup |
 | **Security** | [docs/current/security/chacha20-encryption.md](docs/current/security/chacha20-encryption.md) | ChaCha20-Poly1305 details |
-| **TLS** | [docs/current/security/tls-https.md](docs/current/security/tls-https.md) | Historical TLS design; not wired into mining connections |
+| **TLS** | [docs/current/security/tls-https.md](docs/current/security/tls-https.md) | Experimental mining TLS and outstanding work |
 | **Stateless protocol** | [docs/current/mining-protocols/stateless-mining.md](docs/current/mining-protocols/stateless-mining.md) | Modern push-notification protocol |
 | **Miner architecture** | [docs/current/miner/README.md](docs/current/miner/README.md) | Current session-container architecture, roadmap, diagrams, and tests |
 | **Diagrams** | [docs/diagrams/](docs/diagrams/) | Mermaid architecture diagrams |

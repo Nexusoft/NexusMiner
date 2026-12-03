@@ -7,7 +7,7 @@ namespace network {
 namespace tls {
 
 TlsContext::TlsContext(Mode mode)
-    : m_context(mode == Mode::CLIENT ? asio::ssl::context::tlsv12_client : asio::ssl::context::tlsv12_server)
+    : m_context(mode == Mode::CLIENT ? asio::ssl::context::tls_client : asio::ssl::context::tls_server)
     , m_mode(mode)
     , m_configured(false)
     , m_logger(spdlog::get("logger"))

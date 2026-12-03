@@ -37,7 +37,7 @@ public:
     //  Transmit payload on the connection.
     //  Returns true if the payload was accepted into the connection's TX path,
     //  false if it was rejected locally (e.g. null/empty payload, closed
-    //  connection, missing socket/handler, or TX queue overflow).
+    //  connection, TLS handshake not completed, missing socket/handler, or TX queue overflow).
     virtual bool transmit(Shared_payload tx_buffer) = 0;
 
     // Closes the connection

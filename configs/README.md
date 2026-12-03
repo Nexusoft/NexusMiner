@@ -65,9 +65,9 @@ for reference, not as additional required steps:
 - `gpu-prime-solo.config`: experimental; requires a GPU Prime-enabled binary.
 - `cpu-gpu-*-hybrid.config`: compatibility examples; despite their filenames,
   each creates only one worker type. See comments in each file.
-- `ssl-remote-*.config`: historical reference only. The current mining
-  connection does not use these TLS settings; they do **not** make a remote
-  connection encrypted. Use a secure tunnel for remote mining.
+- `ssl-remote-*.config`: lab templates for matching experimental node and
+  miner builds. Do not use them with older miners, which may ignore TLS.
+  Keep using a trusted encrypted tunnel for production remote mining.
 - `MASTER-REFERENCE.config`: options reference, not a runnable profile.
 
 For multiple NVIDIA GPUs in a `.config` file, set `[workers] count` to the
