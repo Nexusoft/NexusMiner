@@ -25,8 +25,12 @@ Configuration fields in the miner:
 
 The node's mining TLS listener requires a persistent certificate and key.
 Its default TLS ports are 9325 for the stateless lane and 8325 for the
-legacy lane. The certificate must be trusted by the miner and match the
-connected host or configured identity override.
+legacy lane. `[wallet] port` selects the framing lane, while `[tls] ssl_port`
+selects the physical TLS destination: use 8323/8325 for legacy or 9323/9325
+for stateless, matching the node's listener. Both lanes support the Prime and
+Hash mining channels; the lab templates default to the legacy pair for both.
+The certificate must be trusted by the miner and match the connected host or
+configured identity override.
 The experimental client and server prefer ChaCha20-Poly1305 and support
 AES-GCM fallback. The negotiated suite depends on both peers.
 
