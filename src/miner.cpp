@@ -127,6 +127,19 @@ namespace nexusminer
 		// network initialisation
 		m_logger->debug("Initializing network component");
 		network::tls::ClientOptions tls_options;
+		tls_options.mining_noise = m_config.get_enable_noise();
+		if (tls_options.mining_noise && m_config.get_enable_tls())
+		{
+			m_logger->error("Select either mining Noise or certificate-based TLS, not both");
+			return false;
+		}
+#ifndef NEXUSMINER_ENABLE_NOISE
+		if (tls_options.mining_noise)
+		{
+			m_logger->error("Mining Noise is unavailable in this build");
+			return false;
+		}
+#endif
 		if (m_config.get_enable_tls())
 		{
 			if (!m_config.get_tls_verify_peer())

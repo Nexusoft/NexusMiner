@@ -1,0 +1,54 @@
+name: Mining Noise pilot
+
+on:
+  push:
+    branches: [copilot/mining-noise-miner-socket]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: NamecoinGithub/LLL-TAO
+          ref: 00fca46ca674e6284bba4066c1c6459c7d980f11
+          path: core
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libboost-dev libgmp-dev libssl-dev
+          rustup toolchain install stable --profile minimal
+      - name: Build and test node
+        working-directory: core
+        run: |
+          cargo +stable test --locked --manifest-path src/LLP/mining-noise/Cargo.toml
+          make -j"$(nproc)" -f makefile.cli MINING_NOISE=1 NO_WALLET=1 CARGO='cargo +stable' nexus test-mining-noise-socket
+      - name: Build and test CPU Prime miner
+        run: |
+          export RUSTUP_TOOLCHAIN=stable
+          cmake -S . -B build/noise -G Ninja -DCMAKE_BUILD_TYPE=Release -DWITH_PRIME=ON \
+            -DNEXUSMINER_NOISE_CORE_SOURCE="$PWD/core"
+          cmake --build build/noise --parallel "$(nproc)"
+          ctest --test-dir build/noise --output-on-failure
+          bash scripts/test-mining-noise.sh "$PWD/core"
+          python3 scripts/test-mining-noise-live.py core/nexus build/noise/NexusMiner
+      - name: Package matching binaries
+        run: |
+          mkdir artifacts
+          tar -czf artifacts/nexus-node-noise-linux-x86_64.tar.gz -C core nexus
+          tar -czf artifacts/NexusMiner-cpu-prime-noise-linux-x86_64.tar.gz -C build/noise NexusMiner
+          (cd artifacts && sha256sum ./*.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-mining-noise-linux-x86_64
+          path: artifacts/
+          if-no-files-found: error

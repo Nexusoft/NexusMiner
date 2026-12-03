@@ -334,6 +334,15 @@ namespace config
                         config.set_enable_chacha20_wrapping(parse_bool_value(value));
                     }
                 }
+                else if (current_section == "noise" && key == "enable")
+                {
+                    if (value != "true" && value != "false")
+                    {
+                        m_logger->error("[Config] [noise] enable must be true or false");
+                        return false;
+                    }
+                    config.set_enable_noise(value == "true");
+                }
                 else if (current_section == "tls")
                 {
                     if (key == "enable" || key == "enable_tls")

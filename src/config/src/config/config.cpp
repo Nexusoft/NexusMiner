@@ -248,6 +248,9 @@ namespace config
 			{
 				j.at("enable_tls").get_to(m_enable_tls);
 			}
+			m_enable_noise = false;
+			if (j.contains("enable_noise"))
+				j.at("enable_noise").get_to(m_enable_noise);
 			
 			// Dedicated SSL mining port (0 = use m_port with TLS, non-zero overrides port for TLS connections)
 			m_ssl_port = 0;  // Default

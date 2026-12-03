@@ -38,15 +38,25 @@ See [Mutual TLS](mutual-tls.md) for client-certificate authentication.
 
 ## Certificate-free solo mining transport
 
-The separate Noise transport foundation is available for interoperability
-testing, but is not yet used by the live miner. With the matching LLL-TAO
-transport checkout and a Rust and C++ toolchain, run
-`bash scripts/test-mining-noise.sh /path/to/LLL-TAO` from NexusMiner. The
-check uses the node's shared Noise library and the miner's C++ adapter to
-exercise both mining lanes, stable node identity, independent connections and
-pin mismatch rejection. No mining TLS configuration or certificates are needed
-for this check.
+Noise is an opt-in pilot for native 64-bit Linux. Build NexusMiner with
+`-DNEXUSMINER_NOISE_CORE_SOURCE=/path/to/LLL-TAO` and Rust 1.88 or later.
+On the matching node build, set `mining=1` and `miningnoise=1`. In
+`miner.config` set `[noise]` followed by `enable = true` (JSON: `enable_noise`).
+Use the ordinary mining port (`8323` for legacy or `9323` for stateless);
+do not enable certificate-based mining TLS at the same time.
 
-The Noise interoperability CI job runs this script against a pinned LLL-TAO
-revision. Update the revision in `.github/workflows/mining-noise.yml` when the
-companion transport changes.
+The miner saves first-use keys in its private `$HOME/.nexusminer-noise`
+directory, scoped to the connected IP and mining port. The first connection
+can be intercepted; establish initial trust over a trusted connection, such
+as loopback on the node itself, and compare the logged public key when
+enrolling a remote miner. Key changes fail closed without plaintext fallback.
+
+`bash scripts/test-mining-noise.sh /path/to/LLL-TAO` checks the shared library
+and adapter. `python3 scripts/test-mining-noise-live.py /path/to/nexus
+/path/to/NexusMiner` checks both binaries on loopback with ephemeral test
+credentials and requires local port 8323 to be free.
+
+The interoperability and live pilot workflows use pinned LLL-TAO
+revisions in `.github/workflows/mining-noise.yml` and
+`.github/workflows/mining-noise-pilot.yml`, respectively. Update the
+appropriate pin when its companion transport changes.
