@@ -224,32 +224,35 @@ void test_candidates_dispatched_accuracy()
     Test_io_context io;
     std::atomic<int> on_found_calls{0};
     auto feed = std::make_shared<WorkerTemplateFeed>();
-    PrimeMiningEngine engine{make_cfg(/*pool_threads=*/2, io.ctx,
-                                      /*force_candidate=*/true), feed};
+    PrimeMiningEngine engine{
+        make_cfg(/*pool_threads=*/8, io.ctx, /*force_candidate=*/true,
+                 /*simulated_latency=*/1ms), feed};
 
     boost::multiprecision::uint1024_t base{"0xfeed"};
-    feed->publish(make_epoch(make_work_package(0x1c00ffffu, base, 42),
-        [&](std::uint32_t /*id*/, std::unique_ptr<Block_data>&& bd) {
-            (void)bd;
-            on_found_calls.fetch_add(1, std::memory_order_relaxed);
-        }));
-    engine.wait_for_sessions_published_after(0, 2s);
-
-    // With test_force_candidate_per_segment + single-found-block-wins, the
-    // first segment any pool thread completes for this session marks the
-    // session consumed; every subsequent pool-thread iteration observes the
-    // consumed bit and idles.  So candidates_dispatched MUST equal exactly 1
-    // per published session, regardless of pool thread count.
-    const bool dispatched = wait_until(2s, [&] {
-        return engine.candidates_dispatched() == 1;
-    });
+    bool dispatched = true;
+    bool callback_fired = true;
+    constexpr int kSessions = 30;
+    for (int i = 1; i <= kSessions; ++i)
+    {
+        feed->publish(make_epoch(make_work_package(0x1c00ffffu, base, 42 + i),
+            [&](std::uint32_t /*id*/, std::unique_ptr<Block_data>&& bd) {
+                (void)bd;
+                on_found_calls.fetch_add(1, std::memory_order_relaxed);
+            }));
+        engine.wait_for_sessions_published_after(i - 1, 2s);
+        dispatched &= wait_until(2s, [&] {
+            return engine.candidates_dispatched() >= static_cast<std::uint64_t>(i);
+        });
+        callback_fired &= wait_until(2s, [&] {
+            return on_found_calls.load() >= i;
+        });
+        std::this_thread::sleep_for(10ms);
+        dispatched &= engine.candidates_dispatched() == static_cast<std::uint64_t>(i);
+        callback_fired &= on_found_calls.load() == i;
+    }
     print_result("Forced candidate: candidates_dispatched == 1 per session",
                  dispatched);
 
-    // Wait for the io_context to drain the posted callback.
-    const bool callback_fired = wait_until(2s, [&] {
-        return on_found_calls.load() == 1;
-    });
     print_result("Forced candidate: on_found callback fired exactly once",
                  callback_fired);
 

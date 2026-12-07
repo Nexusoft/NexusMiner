@@ -991,10 +991,14 @@ void PrimeMiningEngine::run_pool_thread(std::uint32_t pool_index)
                     // because in the Merkle-rotation case the consumer has
                     // already moved on; idling threads should observe the
                     // consumed transition on whichever session they re-load.
-                    bound_session->mark_consumed();
-                    if (fresh && fresh.get() != bound_session.get())
+                    if (bound_session->mark_consumed())
                     {
-                        fresh->mark_consumed();
+                        break;
+                    }
+                    if (fresh && fresh.get() != bound_session.get()
+                        && fresh->mark_consumed())
+                    {
+                        break;
                     }
                     m_candidates_dispatched.fetch_add(1, std::memory_order_relaxed);
                     session_consumed_here = true;
