@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: NamecoinGithub/LLL-TAO
-          ref: d664fe6dc7b4c8e237bd2e90653b4253cb8cb747
+          ref: a6463a0802742388aa006d61612bfa651178d31a
           path: lll-tao
           persist-credentials: false
 

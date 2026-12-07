@@ -22,7 +22,7 @@ cleanup() {
     for lane in legacy stateless; do
         if [[ -d "$work/credentials/$lane" ]]; then
             rm -f -- "$work/credentials/$lane/node.key" "$work/credentials/$lane/node.pin" \
-                "$work/credentials/$lane/replacement.key" "$work/credentials/$lane/rejected.pin"
+                "$work/credentials/$lane/rejected.pin"
             rmdir -- "$work/credentials/$lane"
         fi
     done
