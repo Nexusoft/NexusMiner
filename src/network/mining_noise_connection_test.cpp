@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <utility>
 
 namespace {
 
@@ -37,6 +38,23 @@ Session handshake(MiningNoiseClient& client, MiningNoiseClient::Lane lane,
     return server;
 }
 
+void check_missing_session(MiningNoiseClient& client, const std::string& pin_file, int error)
+{
+    MiningNoiseClient::ClientHello hello{};
+    MiningNoiseClient::ServerHello reply{};
+    MiningNoiseClient::ServerKey key{};
+    CHECK(client.start(hello) == error);
+    CHECK(client.finish(reply, key) == error);
+    CHECK(client.verify_or_pin(pin_file) == error);
+    const std::vector<std::uint8_t> input{1};
+    std::vector<std::uint8_t> output{2};
+    CHECK(client.seal(input, output) == error);
+    CHECK(output.empty());
+    output.push_back(2);
+    CHECK(client.open(input, output) == error);
+    CHECK(output.empty());
+}
+
 void run_lane(MiningNoiseClient::Lane lane, const std::filesystem::path& directory)
 {
     const auto identity_file = (directory / "node.key").string();
@@ -46,6 +64,19 @@ void run_lane(MiningNoiseClient::Lane lane, const std::filesystem::path& directo
     auto server = handshake(client, lane, identity_file, key);
 
     const std::vector<std::uint8_t> genesis(32, 0x4e);
+    const auto rejected_pin = (directory / "rejected.pin").string();
+    MiningNoiseClient rejected(lane);
+    MiningNoiseClient::ServerKey received_key;
+    auto rejected_server = handshake(rejected, lane, identity_file, received_key);
+    CHECK(received_key == key);
+    auto required_key = received_key;
+    required_key[0] ^= 1;
+    CHECK(rejected.verify_or_pin(rejected_pin, &required_key) == NEXUS_NOISE_IDENTITY);
+    CHECK(!std::filesystem::exists(rejected_pin));
+    std::vector<std::uint8_t> rejected_record{1};
+    CHECK(rejected.seal(genesis, rejected_record) == NEXUS_NOISE_STATE);
+    CHECK(rejected_record.empty());
+
     std::vector<std::uint8_t> record;
     CHECK(client.seal(genesis, record) == NEXUS_NOISE_STATE);
     CHECK(record.empty());
@@ -86,6 +117,25 @@ void run_lane(MiningNoiseClient::Lane lane, const std::filesystem::path& directo
     CHECK(other_key != key);
     CHECK(replacement.verify_or_pin(pin_file) == NEXUS_NOISE_IDENTITY);
     CHECK(replacement.seal(genesis, record) == NEXUS_NOISE_STATE);
+
+    MiningNoiseClient transferable(lane);
+    auto move_server = handshake(transferable, lane, identity_file, other_key);
+    CHECK(transferable.verify_or_pin(pin_file) == 0);
+    MiningNoiseClient moved(std::move(transferable));
+    check_missing_session(transferable, pin_file, NEXUS_NOISE_STATE);
+    CHECK(moved.seal(genesis, record) == static_cast<int>(genesis.size()) + EncryptedPacketSizes::overhead);
+    plain.resize(genesis.size());
+    CHECK(nexus_mining_noise_open(move_server.get(), record.data(), record.size(),
+                                  plain.data(), plain.size()) == static_cast<int>(genesis.size()));
+    CHECK(plain == genesis);
+
+    MiningNoiseClient assigned(lane);
+    assigned = std::move(moved);
+    check_missing_session(moved, pin_file, NEXUS_NOISE_STATE);
+    CHECK(assigned.seal(genesis, record) == static_cast<int>(genesis.size()) + EncryptedPacketSizes::overhead);
+    CHECK(nexus_mining_noise_open(move_server.get(), record.data(), record.size(),
+                                  plain.data(), plain.size()) == static_cast<int>(genesis.size()));
+    CHECK(plain == genesis);
 }
 
 } // namespace
@@ -100,4 +150,6 @@ int main(int argc, char** argv)
     CHECK(std::filesystem::create_directory(stateless));
     run_lane(MiningNoiseClient::Lane::legacy, legacy);
     run_lane(MiningNoiseClient::Lane::stateless, stateless);
+    MiningNoiseClient invalid(static_cast<MiningNoiseClient::Lane>(0));
+    check_missing_session(invalid, (parent / "invalid.pin").string(), NEXUS_NOISE_ARGUMENT);
 }

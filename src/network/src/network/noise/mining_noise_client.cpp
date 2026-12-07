@@ -7,6 +7,9 @@ MiningNoiseClient::MiningNoiseClient(Lane lane)
     NexusMiningNoise* session = nullptr;
     m_error = nexus_mining_noise_client(static_cast<std::uint8_t>(lane), &session);
     m_session.reset(session);
+    // Keep the null-session fallback negative if ownership is moved away.
+    if (m_error == 0)
+        m_error = NEXUS_NOISE_STATE;
 }
 
 int MiningNoiseClient::start(ClientHello& hello)
@@ -31,8 +34,11 @@ int MiningNoiseClient::verify_or_pin(const std::string& pin_file, const ServerKe
 
 int MiningNoiseClient::seal(const std::vector<std::uint8_t>& data, std::vector<std::uint8_t>& record)
 {
-    if (!m_session)
+    if (!m_session) {
+        if (&data != &record)
+            record.clear();
         return m_error;
+    }
     if (&data == &record)
         return NEXUS_NOISE_ARGUMENT;
     record.clear();
@@ -48,8 +54,11 @@ int MiningNoiseClient::seal(const std::vector<std::uint8_t>& data, std::vector<s
 
 int MiningNoiseClient::open(const std::vector<std::uint8_t>& record, std::vector<std::uint8_t>& data)
 {
-    if (!m_session)
+    if (!m_session) {
+        if (&record != &data)
+            data.clear();
         return m_error;
+    }
     if (&record == &data)
         return NEXUS_NOISE_ARGUMENT;
     data.resize(EncryptedPacketSizes::max_plaintext);

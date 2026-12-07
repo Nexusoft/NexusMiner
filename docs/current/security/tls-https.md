@@ -46,3 +46,7 @@ check uses the node's shared Noise library and the miner's C++ adapter to
 exercise both mining lanes, stable node identity, independent connections and
 pin mismatch rejection. No mining TLS configuration or certificates are needed
 for this check.
+
+The Noise interoperability CI job runs this script against a pinned LLL-TAO
+revision. Update the revision in `.github/workflows/mining-noise.yml` when the
+companion transport changes.
