@@ -1,0 +1,36 @@
+name: Mining Noise interoperability
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, develop, MINER ]
+  pull_request:
+    branches: [ main, develop, MINER ]
+
+permissions:
+  contents: read
+
+jobs:
+  interoperability:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout miner
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout matching node transport
+        uses: actions/checkout@v4
+        with:
+          repository: NamecoinGithub/LLL-TAO
+          ref: a6463a0802742388aa006d61612bfa651178d31a
+          path: lll-tao
+          persist-credentials: false
+
+      - name: Select stable Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+
+      - name: Build and run interoperability checks
+        run: bash scripts/test-mining-noise.sh "$GITHUB_WORKSPACE/lll-tao"
