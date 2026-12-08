@@ -23,9 +23,9 @@
 //   nexusminer::gpu::stub_sk1024_reset()
 // which the test calls between subtests.
 
+#include "sk1024_stub_control.hpp"
 #include "../cuda_hash/sk1024.h"
 
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -44,54 +44,46 @@ bool stub_sk1024_keccak_mismatch = false;
 static int s_call_count = 0;
 static std::mutex s_mutex;
 static std::condition_variable s_cv;
-static bool s_pause_first = false;
-static bool s_hash_paused = false;
-static bool s_release_hash = false;
-static int s_block_count = 0;
+static int s_pause_count = 0;
+static int s_paused_call = -1;
+static int s_released_call = -1;
+static Sk1024_uploads s_uploads;
 
 void stub_sk1024_reset()
 {
+    std::lock_guard lock(s_mutex);
     stub_sk1024_win_on_call     = -1;
     stub_sk1024_keccak_mismatch = false;
     s_call_count                = 0;
-    std::lock_guard lock(s_mutex);
-    s_pause_first = false;
-    s_hash_paused = false;
-    s_release_hash = false;
-    s_block_count = 0;
+    s_pause_count = 0;
+    s_paused_call = -1;
+    s_released_call = -1;
+    s_uploads = {};
 }
 
-int stub_sk1024_call_count() { return s_call_count; }
-
-void stub_sk1024_pause_first_hash()
+void stub_sk1024_pause_first_hashes(int count)
 {
     std::lock_guard lock(s_mutex);
-    s_pause_first = true;
+    s_pause_count = count;
 }
 
-bool stub_sk1024_wait_for_paused_hash()
+bool stub_sk1024_wait_for_paused_hash(int call)
 {
     std::unique_lock lock(s_mutex);
-    return s_cv.wait_for(lock, std::chrono::seconds(2), [] { return s_hash_paused; });
+    return s_cv.wait_for(lock, std::chrono::seconds(2), [call] { return s_paused_call == call; });
 }
 
-bool stub_sk1024_wait_for_block_count(int count)
-{
-    std::unique_lock lock(s_mutex);
-    return s_cv.wait_for(lock, std::chrono::seconds(2), [count] { return s_block_count >= count; });
-}
-
-int stub_sk1024_block_count()
+void stub_sk1024_release_hash(int call)
 {
     std::lock_guard lock(s_mutex);
-    return s_block_count;
-}
-
-void stub_sk1024_release_hash()
-{
-    std::lock_guard lock(s_mutex);
-    s_release_hash = true;
+    s_released_call = call;
     s_cv.notify_all();
+}
+
+Sk1024_uploads stub_sk1024_uploads()
+{
+    std::lock_guard lock(s_mutex);
+    return s_uploads;
 }
 
 }  // namespace gpu
@@ -109,16 +101,19 @@ void cuda_sk1024_free(uint32_t /*thr_id*/)
     // no-op
 }
 
-void cuda_sk1024_set_Target(const void* /*ptarget*/)
+void cuda_sk1024_set_Target(const void* ptarget)
 {
-    // no-op
+    using namespace nexusminer::gpu;
+    std::lock_guard lock(s_mutex);
+    ++s_uploads.target_count;
+    std::memcpy(s_uploads.target.begin(), ptarget, s_uploads.target.end() - s_uploads.target.begin());
 }
 
-void cuda_sk1024_setBlock(void* /*pdata*/, uint32_t /*nHeight*/)
+void cuda_sk1024_setBlock(void* /*pdata*/)
 {
-    std::lock_guard lock(nexusminer::gpu::s_mutex);
-    ++nexusminer::gpu::s_block_count;
-    nexusminer::gpu::s_cv.notify_all();
+    using namespace nexusminer::gpu;
+    std::lock_guard lock(s_mutex);
+    ++s_uploads.block_count;
 }
 
 // The heart of the stub — mirrors sk1024.cu:758-837 in plain C++.
@@ -134,14 +129,15 @@ bool cuda_sk1024_hash(uint32_t /*thr_id*/,
 {
     using namespace nexusminer::gpu;
 
-    const int this_call = s_call_count++;
+    int this_call;
     {
         std::unique_lock lock(s_mutex);
-        if (s_pause_first && this_call == 0)
+        this_call = s_call_count++;
+        if (this_call < s_pause_count)
         {
-            s_hash_paused = true;
+            s_paused_call = this_call;
             s_cv.notify_all();
-            s_cv.wait(lock, [] { return s_release_hash; });
+            s_cv.wait(lock, [this_call] { return s_released_call >= this_call; });
         }
     }
 

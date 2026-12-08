@@ -341,7 +341,7 @@ void Worker_hash::run()
 
         // Only the mining thread updates device constants, after the previous
         // kernel has returned and using the same snapshot as the next kernel.
-        cuda_sk1024_setBlock(&local_block.nVersion, local_block.nHeight);
+        cuda_sk1024_setBlock(&local_block.nVersion);
         cuda_sk1024_set_Target(local_target.begin());
 
         while (!m_stop)

@@ -16,7 +16,7 @@ void cuda_sk1024_free(uint32_t thr_id);
 
 void cuda_sk1024_set_Target(const void* ptarget);
 
-void cuda_sk1024_setBlock(void* pdata, uint32_t nHeight);
+void cuda_sk1024_setBlock(void* pdata);
 
 extern bool cuda_sk1024_hash(uint32_t thr_id,
     uint32_t* TheData,

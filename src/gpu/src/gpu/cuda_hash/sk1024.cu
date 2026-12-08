@@ -3,6 +3,7 @@
 #include <device_launch_parameters.h>
 
 
+#include "sk1024.h"
 #include "util.h"
 #include "constants.h"
 #include "hash_helper.cuh"
@@ -21,7 +22,6 @@
 nexusminer::gpu::cuda_host_unique_ptr<uint64_t> h_sknonce[GPU_MAX];
 nexusminer::gpu::cuda_unique_ptr<uint64_t> d_SKNonce[GPU_MAX];
 nexusminer::gpu::cuda_unique_ptr<uint64_t> d_SKLowerHash[GPU_MAX];
-uint32_t nBestHeight = 0;
 
 const uint64_t cpu_SKEIN1024_IV_1024[16] =
 {
@@ -608,7 +608,7 @@ __host__ void cuda_sk1024_set_Target(const void* ptarget)
 }
 
 
-__host__ void cuda_sk1024_setBlock(void* pdata, uint32_t nHeight)
+__host__ void cuda_sk1024_setBlock(void* pdata)
 {
 	uint2 hv[17];
 	uint64_t t[3];
@@ -747,8 +747,6 @@ __host__ void cuda_sk1024_setBlock(void* pdata, uint32_t nHeight)
 	{
 		cpu_Message[i] = lohi_host(alt_data[i]);
 	}
-
-	nBestHeight = nHeight;
 
 	cudaMemcpyToSymbol(c_hv, hv, sizeof(hv), 0, cudaMemcpyHostToDevice);
 	cudaMemcpyToSymbol(uMessage, cpu_Message, sizeof(cpu_Message), 0, cudaMemcpyHostToDevice);
