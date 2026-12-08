@@ -6,7 +6,9 @@ on the same computer; neither is a pool configuration.
 | What you want to mine | Required binary | Start with |
 |---|---|---|
 | Channel 1: CPU Prime | CPU Prime build for your OS | `cpu-prime-solo.config` |
+| Channel 2: CPU Hash | CPU Prime build for your OS | `cpu-hash-solo.config` |
 | Channel 2: NVIDIA GPU Hash | NVIDIA CUDA hash build for Linux or Windows | `gpu-hash-solo.config` |
+| Channel 1: NVIDIA GPU Prime | NVIDIA CUDA Prime build, if available | `gpu-prime-solo.config` |
 
 A CPU-only binary cannot use an NVIDIA GPU. The NVIDIA **hash-only** release
 does not support Prime, even on the CPU. AMD GPU Hash and macOS GPU Hash are
@@ -69,6 +71,32 @@ for reference, not as additional required steps:
   miner builds. Do not use them with older miners, which may ignore TLS.
   Keep using a trusted encrypted tunnel for production remote mining.
 - `MASTER-REFERENCE.config`: options reference, not a runnable profile.
+
+## Optional mining transports
+
+The starter profiles use the existing transport by default. For the
+experimental certificate-free Noise pilot, use a Noise-enabled native 64-bit
+Linux build and a matching node with `mining=1` and `miningnoise=1`. Add:
+
+```toml
+[noise]
+enable = true
+```
+
+Use the ordinary mining port (8323 for legacy or 9323 for stateless). Noise
+and TLS cannot be enabled together. The first server key is trusted on first
+use and can be intercepted: establish trust over a trusted connection and
+compare the logged key with the node operator. Keys are saved in
+`$HOME/.nexusminer-noise`; a changed key fails closed. Noise is unavailable
+in macOS and Windows builds.
+
+Native mining TLS is experimental and not ready for deployment; use a trusted
+encrypted tunnel for production remote mining. The `ssl-remote-*.config`
+examples show the opt-in `[tls]` settings, certificate verification and
+optional client certificate. The wallet port chooses the protocol lane,
+whereas `ssl_port` chooses the TLS listener (8323/8325 for legacy and
+9323/9325 for stateless). TLS and Noise both fail closed, but older miners
+may ignore these settings and connect in plaintext.
 
 For multiple NVIDIA GPUs in a `.config` file, set `[workers] count` to the
 number of GPUs and `[gpu] device` to the first device index: indices are
