@@ -4,7 +4,7 @@
 // cuda_sk1024_hash contract (mirrors sk1024.cu:758-837):
 //   - first_nonce = TheNonce (= ((uint64_t*)TheData)[26] by the aliasing
 //     invariant enforced in worker_hash.cpp's static_assert).
-//   - On miss: TheData[26] += throughput; *hashes_done = new_nonce - first_nonce + 1.
+//   - On miss: TheData[26] += throughput; *hashes_done = throughput.
 //   - On credited winner: TheNonce = foundNonce; *hashes_done = foundNonce - first_nonce + 1.
 //   - On keccak mismatch (winner rejected by host): *hashes_done = 0;
 //     *keccak_mismatches += 1; return false.
@@ -113,10 +113,10 @@ bool cuda_sk1024_hash(uint32_t /*thr_id*/,
         }
         else
         {
-            // Keccak mismatch — do NOT credit hashes, do NOT re-anchor
-            // TheNonce (mirrors sk1024.cu:810-816).
+            // Keccak mismatch — retry the original window without credit.
             if (keccak_mismatches != nullptr)
                 *keccak_mismatches += 1u;
+            *nonce_slot = first_nonce;
             *hashes_done = 0u;
             return false;
         }
@@ -124,10 +124,6 @@ bool cuda_sk1024_hash(uint32_t /*thr_id*/,
 
     // Non-winner — advance nonce slot by throughput (mirrors sk1024.cu:822).
     *nonce_slot += throughput;
-    const uint64_t done_nonce = *nonce_slot;
-    if (done_nonce >= first_nonce)
-        *hashes_done = done_nonce - first_nonce + 1u;
-    else
-        *hashes_done = 0u;  // overflow-safe guard (mirrors sk1024.cu:834)
+    *hashes_done = throughput;
     return false;
 }

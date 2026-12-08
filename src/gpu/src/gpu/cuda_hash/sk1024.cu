@@ -6,11 +6,13 @@
 #include "util.h"
 #include "constants.h"
 #include "hash_helper.cuh"
+#include "hash_batch.hpp"
 
 #include <LLC/hash/SK.h>
 #include <gpu/cuda_memory.hpp>
 
 #include <cstdint>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -18,10 +20,8 @@
 #define ROL64(x, n) (((x) << (n)) | ((x) >> (64 - (n))))
 
 // RAII-managed CUDA memory arrays
-nexusminer::gpu::cuda_host_unique_ptr<uint64_t> h_sknonce[GPU_MAX];
-nexusminer::gpu::cuda_unique_ptr<uint64_t> d_SKNonce[GPU_MAX];
-nexusminer::gpu::cuda_unique_ptr<uint64_t> d_SKLowerHash[GPU_MAX];
-uint32_t nBestHeight = 0;
+nexusminer::gpu::cuda_host_unique_ptr<uint32_t> h_sknonce[GPU_MAX];
+nexusminer::gpu::cuda_unique_ptr<uint32_t> d_SKNonce[GPU_MAX];
 
 const uint64_t cpu_SKEIN1024_IV_1024[16] =
 {
@@ -459,9 +459,9 @@ void Skein1024(uint2* p, uint2* t, uint2* b)
  **/
 
 __launch_bounds__(896, 1)
-__global__ void  sk1024_gpu_hash(int threads, uint64_t startNonce, uint64_t* resNonce, uint64_t* resLowerHash)
+__global__ void  sk1024_gpu_hash(uint32_t threads, uint64_t startNonce, uint32_t* resNonce)
 {
-	int thread = blockDim.x * blockIdx.x + threadIdx.x;
+	uint64_t thread = uint64_t(blockDim.x) * blockIdx.x + threadIdx.x;
 
 	if (thread < threads)
 	{
@@ -470,7 +470,6 @@ __global__ void  sk1024_gpu_hash(int threads, uint64_t startNonce, uint64_t* res
 		uint2 p[16];
 
 		uint64_t nonce = startNonce + (uint64_t)thread;
-		uint64_t LowerHash = 0xFFFFFFFFFFFFFFFF;
 
 #pragma unroll
 		for (int i = 0; i < 10; ++i)
@@ -546,50 +545,34 @@ __global__ void  sk1024_gpu_hash(int threads, uint64_t startNonce, uint64_t* res
 		Keccak1600(state);
 		Keccak1600(state);
 
-		//if (devectorize(state[6]) <= 0x3FFFC000) {
 		if (devectorize(state[6]) <= pTarget[15])
-		{
-			LowerHash = *resLowerHash;
-			if (devectorize(state[6]) < LowerHash)
-			{
-				*resLowerHash = devectorize(state[6]);
-				*resNonce = nonce;
-			}
-		}
+			atomicMin(resNonce, static_cast<uint32_t>(thread));
 	}
 }
 
-__host__ uint64_t sk1024_cpu_hash(uint32_t thr_id, uint32_t threads, uint64_t startNonce, uint32_t threadsperblock)
+__host__ uint32_t sk1024_cpu_hash(uint32_t thr_id, uint32_t threads, uint64_t startNonce, uint32_t threadsperblock)
 {
-	uint64_t result = 0xFFFFFFFFFFFFFFFF;
-	cudaMemset(d_SKNonce[thr_id].get(), 0xFF, sizeof(uint64_t));
-	cudaMemset(d_SKLowerHash[thr_id].get(), result, sizeof(uint64_t));
+	cudaMemset(d_SKNonce[thr_id].get(), 0xFF, sizeof(uint32_t));
 
 	//dim3 grid(threads / threadsperblock);
 	dim3 block(threadsperblock);
-	dim3 grid((threads + block.x - 1) / block.x);
+	dim3 grid(threads / block.x + (threads % block.x != 0));
 
 
-	sk1024_gpu_hash << <grid, block >> > (threads, startNonce, d_SKNonce[thr_id].get(), d_SKLowerHash[thr_id].get());
-	cudaMemcpy(h_sknonce[thr_id].get(), d_SKNonce[thr_id].get(), sizeof(uint64_t), cudaMemcpyDeviceToHost);
-
-	result = *h_sknonce[thr_id].get();
-
-	return result;
+	sk1024_gpu_hash << <grid, block >> > (threads, startNonce, d_SKNonce[thr_id].get());
+	cudaMemcpy(h_sknonce[thr_id].get(), d_SKNonce[thr_id].get(), sizeof(uint32_t), cudaMemcpyDeviceToHost);
+	return *h_sknonce[thr_id].get();
 }
 
 __host__ void cuda_sk1024_init(uint32_t thr_id)
 {
-	uint64_t* d_nonce = nullptr;
-	uint64_t* d_lower_hash = nullptr;
-	uint64_t* h_nonce = nullptr;
+	uint32_t* d_nonce = nullptr;
+	uint32_t* h_nonce = nullptr;
 	
-	cudaMalloc(&d_nonce, sizeof(uint64_t));
-	cudaMalloc(&d_lower_hash, sizeof(uint64_t));
-	cudaMallocHost(&h_nonce, sizeof(uint64_t));
+	cudaMalloc(&d_nonce, sizeof(uint32_t));
+	cudaMallocHost(&h_nonce, sizeof(uint32_t));
 	
 	d_SKNonce[thr_id].reset(d_nonce);
-	d_SKLowerHash[thr_id].reset(d_lower_hash);
 	h_sknonce[thr_id].reset(h_nonce);
 }
 
@@ -597,7 +580,6 @@ __host__ void cuda_sk1024_free(uint32_t thr_id)
 {
 	// Smart pointers automatically free memory when reset or destroyed
 	d_SKNonce[thr_id].reset();
-	d_SKLowerHash[thr_id].reset();
 	h_sknonce[thr_id].reset();
 }
 
@@ -748,8 +730,6 @@ __host__ void cuda_sk1024_setBlock(void* pdata, uint32_t nHeight)
 		cpu_Message[i] = lohi_host(alt_data[i]);
 	}
 
-	nBestHeight = nHeight;
-
 	cudaMemcpyToSymbol(c_hv, hv, sizeof(hv), 0, cudaMemcpyHostToDevice);
 	cudaMemcpyToSymbol(uMessage, cpu_Message, sizeof(cpu_Message), 0, cudaMemcpyHostToDevice);
 }
@@ -766,73 +746,25 @@ extern bool cuda_sk1024_hash(
 	uint32_t nHeight,
 	uint32_t* keccak_mismatches)
 {
-	uint64_t* ptarget = (uint64_t*)&TheTarget;
+	uint64_t target_words[16];
+	std::memcpy(target_words, TheTarget.begin(), sizeof(target_words));
+	return nexusminer::gpu::process_hash_batch(
+		TheNonce, *hashes_done, throughput, keccak_mismatches,
+		[&](uint64_t start, uint32_t count) {
+			return sk1024_cpu_hash(thr_id, count, start, threadsPerBlock);
+		},
+		[&]() {
+			uint1024_t skein;
+			Skein1024_Ctxt_t ctx;
+			Skein1024_Init(&ctx, 1024);
+			Skein1024_Update(&ctx, (uint8_t*)TheData, 216);
+			Skein1024_Final(&ctx, (uint8_t*)&skein);
 
-	const uint64_t first_nonce = TheNonce;
-	const uint64_t Htarg = ptarget[15];
-
-	uint64_t foundNonce = sk1024_cpu_hash(thr_id,
-		throughput,
-		((uint64_t*)TheData)[26],
-		threadsPerBlock);
-
-	if (foundNonce != 0xffffffffffffffff)
-	{
-		((uint64_t*)TheData)[26] = foundNonce;
-		uint1024_t skein;
-		Skein1024_Ctxt_t ctx;
-		Skein1024_Init(&ctx, 1024);
-		Skein1024_Update(&ctx, (uint8_t*)TheData, 216);
-		Skein1024_Final(&ctx, (uint8_t*)&skein);
-
-		uint64_t keccak[16];
-		Keccak_HashInstance ctx_keccak;
-		Keccak_HashInitialize(&ctx_keccak, 576, 1024, 1024, 0x05);
-		Keccak_HashUpdate(&ctx_keccak, (uint8_t*)&skein, 1024);
-		Keccak_HashFinal(&ctx_keccak, (uint8_t*)&keccak);
-
-		if (keccak[15] <= Htarg)
-		{
-			TheNonce = foundNonce; //return the nonce
-			*hashes_done = foundNonce - first_nonce + 1;
-			return true;
-		}
-		else
-		{
-			// Stone — bug #8 fix.  GPU-reported winner failed CPU revalidation.
-			// This is a hardware fault on the device (bit-flip, marginal clocks,
-			// thermal throttle in flight).  Previously this printed to std::cout
-			// and fell through to the throughput-credit path, silently inflating
-			// hashes_done for a faulty window.  Now: report via the out-counter
-			// and DO NOT credit the suspect window to *hashes_done.  Worker_hash
-			// will route the count through spdlog and treat repeated mismatches
-			// as a hardware fault that takes the worker offline.
-			if (keccak_mismatches != nullptr)
-				*keccak_mismatches += 1;
-			*hashes_done = 0;
-			// Do NOT advance the data buffer's nonce here either — the next
-			// call from Worker_hash::run() will retry with the same window
-			// (which is what the operator wants while diagnosing the fault).
-			return false;
-		}
-
-
-	}
-
-	((uint64_t*)TheData)[26] += throughput;
-
-	uint64_t doneNonce = ((uint64_t*)TheData)[26];
-
-	// PR #681 follow-up §4(3): replace the magic constant
-	// 18446744072149270489lu (= 2^64 - throughput - 1 for the throughput the
-	// kernel was originally tested with) with an explicit unsigned-overflow
-	// check.  With per-worker nonce sharding (Worker_hash bug #7 fix, gpu
-	// worker_hash.cpp:135) each worker only owns 2^48 of nonce space so this
-	// branch is essentially unreachable in production, but the magic constant
-	// was a footgun for any callsite that bumps `throughput` past the value
-	// it was hand-tuned for.  Overflow check is correct for any throughput.
-	if (doneNonce >= first_nonce)
-		*hashes_done = doneNonce - first_nonce + 1;
-
-	return false;
+			uint64_t keccak[16];
+			Keccak_HashInstance ctx_keccak;
+			Keccak_HashInitialize(&ctx_keccak, 576, 1024, 1024, 0x05);
+			Keccak_HashUpdate(&ctx_keccak, (uint8_t*)&skein, 1024);
+			Keccak_HashFinal(&ctx_keccak, (uint8_t*)&keccak);
+			return nexusminer::gpu::classify_hash(keccak, target_words);
+		});
 }
