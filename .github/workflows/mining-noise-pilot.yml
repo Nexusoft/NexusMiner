@@ -42,7 +42,6 @@ jobs:
             -DNEXUSMINER_NOISE_CORE_SOURCE="$PWD/core"
           cmake --build build/noise --parallel "$(nproc)"
           ctest --test-dir build/noise --output-on-failure --timeout 120
-          bash scripts/test-mining-noise.sh "$PWD/core"
           python3 scripts/test-mining-noise-live.py core/nexus build/noise/NexusMiner
       - name: Package matching binaries
         run: |
