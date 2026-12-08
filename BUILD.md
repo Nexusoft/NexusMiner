@@ -78,6 +78,12 @@ against a node or pool. Toolkit/driver compatibility and the recipient's GPU
 architecture also matter. The `gpu-host-stubs` preset does not build real
 GPU kernels and is not a GPU-mining release.
 
+CUDA Hash supports one worker per device, with device indices 0 through 7.
+Duplicate Hash workers on one device are rejected because the backend shares
+device buffers and constants. The host-stub Hash integration test verifies
+that rotating work does not overwrite constants during an active kernel or
+credit stale results to replacement work.
+
 ## Build Commands
 
 All builds use the same basic structure. From the `build` directory, run cmake with your desired options, then make:
