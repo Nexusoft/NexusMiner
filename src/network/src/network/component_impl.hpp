@@ -13,8 +13,8 @@ namespace network {
 class Component_impl : public Component 
 {
 public:
-    Component_impl(std::shared_ptr<::asio::io_context> io_context)
-        : m_socket_factory{std::make_shared<Socket_factory_impl>(std::move(io_context))}
+    Component_impl(std::shared_ptr<::asio::io_context> io_context, tls::ClientOptions tls_options)
+        : m_socket_factory{std::make_shared<Socket_factory_impl>(std::move(io_context), std::move(tls_options))}
 	{
     }
 

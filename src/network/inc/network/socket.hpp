@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <memory>
+#include <string_view>
 
 namespace nexusminer {
 namespace network {
@@ -59,7 +60,9 @@ public:
     //
     // In case the connection setup happens immediately within the function call, 'handler' will be called within the context of
     // connect().
-    virtual Connection::Sptr connect(Endpoint remote_endpoint, Connection::Handler handler) = 0;
+    // For Noise, pass the configured peer name before DNS resolution to bind its key across IP changes.
+    virtual Connection::Sptr connect(Endpoint remote_endpoint, Connection::Handler handler,
+                                     std::string_view noise_peer_name = {}) = 0;
 };
 
 } 

@@ -1,0 +1,68 @@
+name: Mining Noise pilot
+
+on:
+  pull_request:
+    branches: [MINER, copilot/mining-noise-miner-socket]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: NamecoinGithub/LLL-TAO
+          ref: 3020dca5871fca905f254eb7cbd346b1a49e7f2a
+          path: core
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libboost-dev libgmp-dev libssl-dev
+          rustup toolchain install stable --profile minimal
+      - name: Build and test node
+        working-directory: core
+        run: |
+          cargo +stable test --locked --manifest-path src/LLP/mining-noise/Cargo.toml
+          make -j"$(nproc)" -f makefile.cli MINING_NOISE=1 NO_WALLET=1 CARGO='cargo +stable' nexus test-mining-noise-socket
+      - name: Build and test CPU Prime miner
+        run: |
+          export RUSTUP_TOOLCHAIN=stable
+          cmake -S . -B build/noise -G Ninja -DCMAKE_BUILD_TYPE=Release -DWITH_PRIME=ON \
+            -DBUILD_SHARED_LIBS=OFF -DSPDLOG_BUILD_SHARED=OFF -DCMAKE_SKIP_RPATH=ON \
+            -DNEXUSMINER_NOISE_CORE_SOURCE="$PWD/core"
+          cmake --build build/noise --parallel "$(nproc)"
+          ctest --test-dir build/noise --output-on-failure --timeout 120
+          python3 scripts/test-mining-noise-live.py core/nexus build/noise/NexusMiner
+      - name: Package matching binaries
+        run: |
+          mkdir artifacts
+          tar -czf artifacts/nexus-node-noise-linux-x86_64.tar.gz -C core nexus LICENSE
+          mkdir -p build/noise/pilot-package/third-party-licenses
+          cp build/noise/NexusMiner COPYING build/noise/pilot-package/
+          cp build/noise/_deps/spdlog-src/LICENSE build/noise/pilot-package/third-party-licenses/spdlog.txt
+          cp build/noise/_deps/nlohmann_json-src/LICENSE.MIT build/noise/pilot-package/third-party-licenses/nlohmann-json.txt
+          cp build/noise/_deps/asio-src/asio/COPYING build/noise/pilot-package/third-party-licenses/asio.txt
+          cp build/noise/_deps/asio-src/asio/LICENSE_1_0.txt build/noise/pilot-package/third-party-licenses/boost.txt
+          cp build/noise/_deps/primesieve-src/COPYING build/noise/pilot-package/third-party-licenses/primesieve.txt
+          tar -czf artifacts/NexusMiner-cpu-prime-noise-linux-x86_64.tar.gz \
+            -C build/noise/pilot-package NexusMiner COPYING third-party-licenses
+          {
+            printf 'Node source: https://github.com/NamecoinGithub/LLL-TAO/tree/%s\n' "$(git -C core rev-parse HEAD)"
+            printf 'Miner source: https://github.com/NamecoinGithub/NexusMiner/tree/%s\n' "$(git rev-parse HEAD)"
+          } > artifacts/BUILD-INFO
+          (cd artifacts && sha256sum ./*.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-mining-noise-linux-x86_64
+          path: artifacts/
+          if-no-files-found: error

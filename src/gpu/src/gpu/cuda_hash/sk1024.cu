@@ -3,23 +3,26 @@
 #include <device_launch_parameters.h>
 
 
+#include "sk1024.h"
 #include "util.h"
 #include "constants.h"
 #include "hash_helper.cuh"
+#include "hash_batch.hpp"
 
 #include <LLC/hash/SK.h>
-
+#include <gpu/cuda_memory.hpp>
 
 #include <cstdint>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 
 #define ROL64(x, n) (((x) << (n)) | ((x) >> (64 - (n))))
 
-uint64_t* h_sknonce[GPU_MAX];
-uint64_t* d_SKNonce[GPU_MAX];
-uint64_t* d_SKLowerHash[GPU_MAX];
-uint32_t nBestHeight = 0;
+// RAII-managed CUDA memory arrays
+nexusminer::gpu::cuda_host_unique_ptr<uint32_t> h_sknonce[GPU_MAX];
+nexusminer::gpu::cuda_unique_ptr<uint32_t> d_SKNonce[GPU_MAX];
 
 const uint64_t cpu_SKEIN1024_IV_1024[16] =
 {
@@ -457,9 +460,9 @@ void Skein1024(uint2* p, uint2* t, uint2* b)
  **/
 
 __launch_bounds__(896, 1)
-__global__ void  sk1024_gpu_hash(int threads, uint64_t startNonce, uint64_t* resNonce, uint64_t* resLowerHash)
+__global__ void  sk1024_gpu_hash(uint32_t threads, uint64_t startNonce, uint32_t* resNonce)
 {
-	int thread = blockDim.x * blockIdx.x + threadIdx.x;
+	uint64_t thread = uint64_t(blockDim.x) * blockIdx.x + threadIdx.x;
 
 	if (thread < threads)
 	{
@@ -468,7 +471,6 @@ __global__ void  sk1024_gpu_hash(int threads, uint64_t startNonce, uint64_t* res
 		uint2 p[16];
 
 		uint64_t nonce = startNonce + (uint64_t)thread;
-		uint64_t LowerHash = 0xFFFFFFFFFFFFFFFF;
 
 #pragma unroll
 		for (int i = 0; i < 10; ++i)
@@ -544,50 +546,42 @@ __global__ void  sk1024_gpu_hash(int threads, uint64_t startNonce, uint64_t* res
 		Keccak1600(state);
 		Keccak1600(state);
 
-		//if (devectorize(state[6]) <= 0x3FFFC000) {
 		if (devectorize(state[6]) <= pTarget[15])
-		{
-			LowerHash = *resLowerHash;
-			if (devectorize(state[6]) < LowerHash)
-			{
-				*resLowerHash = devectorize(state[6]);
-				*resNonce = nonce;
-			}
-		}
+			atomicMin(resNonce, static_cast<uint32_t>(thread));
 	}
 }
 
-__host__ uint64_t sk1024_cpu_hash(uint32_t thr_id, uint32_t threads, uint64_t startNonce, uint32_t threadsperblock)
+__host__ uint32_t sk1024_cpu_hash(uint32_t thr_id, uint32_t threads, uint64_t startNonce, uint32_t threadsperblock)
 {
-	uint64_t result = 0xFFFFFFFFFFFFFFFF;
-	cudaMemset(d_SKNonce[thr_id], 0xFF, sizeof(uint64_t));
-	cudaMemset(d_SKLowerHash[thr_id], result, sizeof(uint64_t));
+	cudaMemset(d_SKNonce[thr_id].get(), 0xFF, sizeof(uint32_t));
 
 	//dim3 grid(threads / threadsperblock);
 	dim3 block(threadsperblock);
-	dim3 grid((threads + block.x - 1) / block.x);
+	dim3 grid(threads / block.x + (threads % block.x != 0));
 
 
-	sk1024_gpu_hash << <grid, block >> > (threads, startNonce, d_SKNonce[thr_id], d_SKLowerHash[thr_id]);
-	cudaMemcpy(h_sknonce[thr_id], d_SKNonce[thr_id], sizeof(uint64_t), cudaMemcpyDeviceToHost);
-
-	result = *h_sknonce[thr_id];
-
-	return result;
+	sk1024_gpu_hash << <grid, block >> > (threads, startNonce, d_SKNonce[thr_id].get());
+	cudaMemcpy(h_sknonce[thr_id].get(), d_SKNonce[thr_id].get(), sizeof(uint32_t), cudaMemcpyDeviceToHost);
+	return *h_sknonce[thr_id].get();
 }
 
 __host__ void cuda_sk1024_init(uint32_t thr_id)
 {
-	cudaMalloc(&d_SKNonce[thr_id], sizeof(uint64_t));
-	cudaMalloc(&d_SKLowerHash[thr_id], sizeof(uint64_t));
-	cudaMallocHost(&h_sknonce[thr_id], 1 * sizeof(uint64_t));
+	uint32_t* d_nonce = nullptr;
+	uint32_t* h_nonce = nullptr;
+	
+	cudaMalloc(&d_nonce, sizeof(uint32_t));
+	cudaMallocHost(&h_nonce, sizeof(uint32_t));
+	
+	d_SKNonce[thr_id].reset(d_nonce);
+	h_sknonce[thr_id].reset(h_nonce);
 }
 
 __host__ void cuda_sk1024_free(uint32_t thr_id)
 {
-	cudaFree(d_SKNonce[thr_id]);
-	cudaFree(d_SKLowerHash[thr_id]);
-	cudaFreeHost(h_sknonce[thr_id]);
+	// Smart pointers automatically free memory when reset or destroyed
+	d_SKNonce[thr_id].reset();
+	h_sknonce[thr_id].reset();
 }
 
 
@@ -597,7 +591,7 @@ __host__ void cuda_sk1024_set_Target(const void* ptarget)
 }
 
 
-__host__ void cuda_sk1024_setBlock(void* pdata, uint32_t nHeight)
+__host__ void cuda_sk1024_setBlock(void* pdata)
 {
 	uint2 hv[17];
 	uint64_t t[3];
@@ -737,8 +731,6 @@ __host__ void cuda_sk1024_setBlock(void* pdata, uint32_t nHeight)
 		cpu_Message[i] = lohi_host(alt_data[i]);
 	}
 
-	nBestHeight = nHeight;
-
 	cudaMemcpyToSymbol(c_hv, hv, sizeof(hv), 0, cudaMemcpyHostToDevice);
 	cudaMemcpyToSymbol(uMessage, cpu_Message, sizeof(cpu_Message), 0, cudaMemcpyHostToDevice);
 }
@@ -752,55 +744,28 @@ extern bool cuda_sk1024_hash(
 	uint64_t* hashes_done,
 	uint32_t throughput,
 	uint32_t threadsPerBlock,
-	uint32_t nHeight)
+	uint32_t nHeight,
+	uint32_t* keccak_mismatches)
 {
-	uint64_t* ptarget = (uint64_t*)&TheTarget;
+	uint64_t target_words[16];
+	std::memcpy(target_words, TheTarget.begin(), sizeof(target_words));
+	return nexusminer::gpu::process_hash_batch(
+		TheNonce, *hashes_done, throughput, keccak_mismatches,
+		[&](uint64_t start, uint32_t count) {
+			return sk1024_cpu_hash(thr_id, count, start, threadsPerBlock);
+		},
+		[&]() {
+			uint1024_t skein;
+			Skein1024_Ctxt_t ctx;
+			Skein1024_Init(&ctx, 1024);
+			Skein1024_Update(&ctx, (uint8_t*)TheData, 216);
+			Skein1024_Final(&ctx, (uint8_t*)&skein);
 
-	const uint64_t first_nonce = TheNonce;
-	const uint64_t Htarg = ptarget[15];
-
-	uint64_t foundNonce = sk1024_cpu_hash(thr_id,
-		throughput,
-		((uint64_t*)TheData)[26],
-		threadsPerBlock);
-
-	if (foundNonce != 0xffffffffffffffff)
-	{
-		((uint64_t*)TheData)[26] = foundNonce;
-		uint1024_t skein;
-		Skein1024_Ctxt_t ctx;
-		Skein1024_Init(&ctx, 1024);
-		Skein1024_Update(&ctx, (uint8_t*)TheData, 216);
-		Skein1024_Final(&ctx, (uint8_t*)&skein);
-
-		uint64_t keccak[16];
-		Keccak_HashInstance ctx_keccak;
-		Keccak_HashInitialize(&ctx_keccak, 576, 1024, 1024, 0x05);
-		Keccak_HashUpdate(&ctx_keccak, (uint8_t*)&skein, 1024);
-		Keccak_HashFinal(&ctx_keccak, (uint8_t*)&keccak);
-
-		if (keccak[15] <= Htarg)
-		{
-			TheNonce = foundNonce; //return the nonce
-			*hashes_done = foundNonce - first_nonce + 1;
-			return true;
-		}
-		else
-		{
-			std::cout << "GPU # " << thr_id << ": result for nonce " <<  foundNonce << " does not validate on CPU!" << std::endl;
-
-			std::cout << std::hex << std::setw(16) << std::setfill('0') << keccak[15] << " > " << std::setw(16) << std::setfill('0') << Htarg << std::endl;
-		}
-
-
-	}
-
-	((uint64_t*)TheData)[26] += throughput;
-
-	uint64_t doneNonce = ((uint64_t*)TheData)[26];
-
-	if (doneNonce < 18446744072149270489lu)
-		*hashes_done = doneNonce - first_nonce + 1;
-
-	return false;
+			uint64_t keccak[16];
+			Keccak_HashInstance ctx_keccak;
+			Keccak_HashInitialize(&ctx_keccak, 576, 1024, 1024, 0x05);
+			Keccak_HashUpdate(&ctx_keccak, (uint8_t*)&skein, 1024);
+			Keccak_HashFinal(&ctx_keccak, (uint8_t*)&keccak);
+			return nexusminer::gpu::classify_hash(keccak, target_words);
+		});
 }
