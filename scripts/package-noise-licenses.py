@@ -11,9 +11,12 @@ from pathlib import Path
 core = Path(sys.argv[1]).resolve()
 destination = Path(sys.argv[2])
 manifest = core / "src/LLP/mining-noise/Cargo.toml"
+rust_info = subprocess.check_output(["rustc", "-vV"], text=True)
+host = next(line.removeprefix("host: ") for line in rust_info.splitlines()
+            if line.startswith("host: "))
 metadata = json.loads(subprocess.check_output([
     "cargo", "metadata", "--locked", "--format-version", "1",
-    "--filter-platform", "x86_64-unknown-linux-gnu",
+    "--filter-platform", host,
     "--manifest-path", str(manifest),
 ]))
 destination.mkdir(parents=True, exist_ok=True)
