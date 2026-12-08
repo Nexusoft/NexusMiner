@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "cpu/worker_hash.hpp"
+#include "LLC/types/bignum.h"
 
 #include "config/worker_config.hpp"
 
@@ -339,6 +340,44 @@ void test_full_hash_target()
     candidate[14] = 4;
     require(Access::meets_target(candidate, target), "a hash below the full target must pass");
 }
+
+void test_easy_target_mining()
+{
+    using namespace std::chrono_literals;
+    install_test_logger();
+    auto io = std::make_shared<asio::io_context>();
+    config::Worker_config cfg;
+    cfg.m_id = "easy-target-test";
+    cfg.m_worker_mode = config::Worker_config_cpu{};
+    auto worker = std::make_shared<cpu::Worker_hash>(io, cfg);
+    LLP::CBlock block;
+    block.nVersion = 8;
+    block.nChannel = 2;
+    block.nHeight = 42;
+    block.nBits = 0x807fffff;
+    std::unique_ptr<Block_data> found;
+    worker->set_block(block, 0,
+        [&](std::uint32_t, std::unique_ptr<Block_data>&& result) { found = std::move(result); });
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (!found && std::chrono::steady_clock::now() < deadline) {
+        io->restart();
+        io->poll();
+        std::this_thread::sleep_for(1ms);
+    }
+    worker.reset();
+    if (!found)
+        throw std::runtime_error("CPU miner did not find an easy-target candidate");
+    block.nNonce = found->nNonce;
+    const auto proof = LLC::SK1024(GetBlockHeaderBytes(block));
+    LLC::CBigNum target;
+    target.SetCompact(block.nBits);
+    if (!proof.operator<=(target.getuint1024()))
+        throw std::runtime_error("CPU miner submitted a proof above the full target");
+    std::uint64_t high;
+    std::memcpy(&high, proof.begin() + 120, sizeof(high));
+    if ((high >> 44) == 0)
+        throw std::runtime_error("fixture did not exercise the easy-target prefilter");
+}
 }
 
 int main()
@@ -356,5 +395,7 @@ int main()
     std::cout << "  [PASS] WorkPackage nonce sharding and candidate snapshots" << std::endl;
     test_full_hash_target();
     std::cout << "  [PASS] Full target comparison and node-compatible CPU hash" << std::endl;
+    test_easy_target_mining();
+    std::cout << "  [PASS] CPU miner finds a valid easy-target proof" << std::endl;
     return 0;
 }
