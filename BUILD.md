@@ -52,6 +52,9 @@ The following CMake options control which features are built:
 | `WITH_GPU_AMD` | OFF | AMD GPU mining (requires HIP + ROCm) |
 | `NEXUSMINER_STATIC_OPENSSL` | ON (OFF on macOS) | Link OpenSSL statically |
 
+Explicitly requested CUDA or Prime support requires its build dependencies;
+configuration fails rather than producing a binary without that support.
+
 ### Building GPU support without a GPU
 
 A Linux build machine does not need a GPU or a loaded NVIDIA/AMD GPU driver

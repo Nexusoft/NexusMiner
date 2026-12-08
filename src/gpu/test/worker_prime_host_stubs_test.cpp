@@ -17,6 +17,33 @@
 #include <cstdlib>
 #include <memory>
 
+namespace nexusminer::gpu {
+
+struct Worker_prime_test_access
+{
+    static void prepare(Worker_prime& worker, bool new_work = false)
+    {
+        std::lock_guard<std::mutex> lock(worker.m_mtx);
+        worker.m_stop = false;
+        worker.m_new_work = new_work;
+        worker.m_template_consumed = false;
+    }
+
+    static bool dispatch(Worker_prime& worker, const Block_data& block,
+                         Worker::Block_found_handler callback)
+    {
+        return worker.dispatch_candidate(block, {1, 2, 3, 4, 5}, callback);
+    }
+
+    static void replace_callback(Worker_prime& worker, Worker::Block_found_handler callback)
+    {
+        std::lock_guard<std::mutex> lock(worker.m_mtx);
+        worker.m_found_nonce_callback = std::move(callback);
+    }
+};
+
+} // namespace nexusminer::gpu
+
 namespace {
 
 int g_failures = 0;
@@ -108,6 +135,44 @@ void test_set_block_wakes_and_joins()
     check(true, "GPU prime worker joins after set_block");
 }
 
+void test_candidate_dispatch_is_bound_to_session()
+{
+    using Access = nexusminer::gpu::Worker_prime_test_access;
+    install_null_logger();
+    auto io = std::make_shared<asio::io_context>();
+    auto cfg = make_gpu_prime_worker_config();
+    auto worker = std::make_shared<nexusminer::gpu::Worker_prime>(io, cfg);
+    nexusminer::Block_data block{};
+    block.nHeight = 42;
+    block.nNonce = 123;
+    int old_calls = 0;
+    int new_calls = 0;
+    bool correct_block = false;
+    nexusminer::Worker::Block_found_handler old_callback =
+        [&](std::uint16_t, std::unique_ptr<nexusminer::Block_data> found) {
+            ++old_calls;
+            correct_block = found->nHeight == 42 && found->nNonce == 123 &&
+                            found->vOffsets == std::vector<std::uint8_t>({1, 2, 3, 4, 5});
+        };
+    nexusminer::Worker::Block_found_handler new_callback =
+        [&](std::uint16_t, std::unique_ptr<nexusminer::Block_data>) { ++new_calls; };
+
+    Access::prepare(*worker, true);
+    check(!Access::dispatch(*worker, block, old_callback),
+          "replaced work cannot dispatch a stale candidate");
+    Access::prepare(*worker);
+    check(!Access::dispatch(*worker, block, {}),
+          "missing callback does not consume work");
+    check(Access::dispatch(*worker, block, old_callback),
+          "first candidate dispatches");
+    check(!Access::dispatch(*worker, block, old_callback),
+          "second candidate for the same work is suppressed");
+    Access::replace_callback(*worker, new_callback);
+    io->run();
+    check(old_calls == 1 && new_calls == 0 && correct_block,
+          "queued candidate retains its original callback and block");
+}
+
 } // namespace
 
 int main()
@@ -116,6 +181,7 @@ int main()
 
     test_worker_prime_lifecycle_and_stats_collector_contract();
     test_set_block_wakes_and_joins();
+    test_candidate_dispatch_is_bound_to_session();
 
     if (g_failures != 0)
     {
