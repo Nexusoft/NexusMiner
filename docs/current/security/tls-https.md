@@ -63,9 +63,9 @@ to finish an encrypted record after its first byte arrives. The record
 deadline does not apply while the miner is idle between records.
 
 `bash scripts/test-mining-noise.sh /path/to/LLL-TAO` checks the shared library
-and adapter against the foundation revision pinned in
-`.github/workflows/mining-noise.yml`. The live pilot uses the separate node
-socket revision pinned in `.github/workflows/mining-noise-pilot.yml`.
+and adapter. The interoperability and live pilot workflows use the same
+pinned `NODE5` revision. The live pilot publishes the matching Linux
+x86-64 node and CPU Prime miner, their SHA-256 checksums, and source revisions.
 `python3 scripts/test-mining-noise-live.py /path/to/nexus /path/to/NexusMiner`
 checks both live binaries on loopback with ephemeral test credentials and
 requires local port 8323 to be free.

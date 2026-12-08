@@ -2,7 +2,7 @@ name: Mining Noise pilot
 
 on:
   pull_request:
-    branches: [MINER, copilot/mining-noise-miner-foundation]
+    branches: [MINER, copilot/mining-noise-miner-socket]
   workflow_dispatch:
 
 permissions:
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: NamecoinGithub/LLL-TAO
-          ref: 00fca46ca674e6284bba4066c1c6459c7d980f11
+          ref: 3020dca5871fca905f254eb7cbd346b1a49e7f2a
           path: core
           persist-credentials: false
       - name: Install build dependencies
