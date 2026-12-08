@@ -213,9 +213,10 @@ the primesieve revision, which is currently fetched from its `master` branch.
 Artifacts are not automatically published as a GitHub release.
 
 Run **NVIDIA hash release artifacts** for standalone channel 2 hash-only
-archives for Linux and Windows x86-64. These builds disable Prime support,
-including CPU Prime. They can be used with `configs/gpu-hash-solo.config`
-and require an NVIDIA GPU and compatible driver.
+archives for Linux and Windows x86-64 and an attempted Windows CUDA Prime
+build. Hash-only builds disable Prime support, including CPU Prime. They can
+be used with `configs/gpu-hash-solo.config` and require an NVIDIA GPU and
+compatible driver.
 
 Linux binaries are built on Ubuntu 24.04 and require compatible glibc,
 libstdc++, and OpenSSL 3; Prime builds also require GMP. The NVIDIA builds use CUDA 12.8 and
@@ -225,6 +226,11 @@ statically link OpenSSL.
 Windows CPU archives include the vcpkg runtime DLLs and require the MSVC
 runtime. Check the runner OS version and architecture before distributing
 each archive.
+
+Linux x86-64 release builds include the experimental mining Noise pilot,
+compiled against the pinned LLL-TAO revision recorded in each archive.
+Noise is opt-in and requires a matching node; macOS and Windows builds do not
+include it. See [configs/README.md](configs/README.md) for Noise and TLS setup.
 
 The workflow builds kernels and runs host tests, but has no GPU hardware and
 does not validate mining. Treat GPU builds as experimental until tested on

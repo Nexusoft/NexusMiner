@@ -14,6 +14,7 @@ on:
       - 'cmake/**'
       - 'src/**'
       - 'include/**'
+      - 'scripts/**'
       - 'configs/**'
       - 'example.miner.config'
       - 'third-party-licenses/**'
@@ -40,6 +41,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: runner.os == 'Linux'
+        with:
+          repository: NamecoinGithub/LLL-TAO
+          ref: 3020dca5871fca905f254eb7cbd346b1a49e7f2a
+          path: core
+          persist-credentials: false
       - name: Install dependencies
         shell: bash
         run: |
@@ -47,6 +55,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update -qq
             sudo apt-get install -y ninja-build libssl-dev libboost-dev libgmp-dev
+            rustup toolchain install stable --profile minimal
           else
             brew install ninja openssl@3 boost gmp
           fi
@@ -56,7 +65,8 @@ jobs:
           set -euxo pipefail
           args=(-DCMAKE_BUILD_TYPE=Release -DWITH_PRIME=ON)
           if [[ "$RUNNER_OS" == Linux ]]; then
-            args+=(-DNEXUSMINER_STATIC_OPENSSL=OFF)
+            export RUSTUP_TOOLCHAIN=stable
+            args+=(-DNEXUSMINER_STATIC_OPENSSL=OFF "-DNEXUSMINER_NOISE_CORE_SOURCE=$GITHUB_WORKSPACE/core")
           else
             args+=(-DNEXUSMINER_STATIC_OPENSSL=ON
               "-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)"
@@ -69,6 +79,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then export RUSTUP_TOOLCHAIN=stable; fi
           cmake --build build/release-artifacts --parallel 2
           ctest --test-dir build/release-artifacts --output-on-failure --timeout 120
       - name: Package
@@ -86,6 +97,11 @@ jobs:
           cp build/release-artifacts/_deps/asio-src/asio/COPYING "dist/$name/third-party-licenses/asio.txt"
           cp build/release-artifacts/_deps/asio-src/asio/LICENSE_1_0.txt "dist/$name/third-party-licenses/boost.txt"
           cp build/release-artifacts/_deps/primesieve-src/COPYING "dist/$name/third-party-licenses/primesieve.txt"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export RUSTUP_TOOLCHAIN=stable
+            python3 scripts/package-noise-licenses.py core "dist/$name/third-party-licenses/mining-noise"
+            git -C core rev-parse HEAD > "dist/$name/NOISE_CORE_COMMIT.txt"
+          fi
           if [[ "$RUNNER_OS" == macOS ]]; then
             cp "$(brew --prefix openssl@3)/LICENSE.txt" "dist/$name/third-party-licenses/openssl.txt"
             cp third-party-licenses/LGPL-3.0.txt "dist/$name/third-party-licenses/gmp-lgpl-3.0.txt"
@@ -194,6 +210,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: NamecoinGithub/LLL-TAO
+          ref: 3020dca5871fca905f254eb7cbd346b1a49e7f2a
+          path: core
+          persist-credentials: false
       - name: Install CUDA toolkit and dependencies
         shell: bash
         run: |
@@ -202,12 +224,15 @@ jobs:
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           sudo apt-get update -qq
           sudo apt-get install -y ninja-build libssl-dev libboost-dev libgmp-dev cuda-nvcc-12-8 cuda-cudart-dev-12-8 cuda-profiler-api-12-8 cuda-cuobjdump-12-8
+          rustup toolchain install stable --profile minimal
       - name: Configure
         shell: bash
         run: |
           set -euxo pipefail
+          export RUSTUP_TOOLCHAIN=stable
           cmake -S . -B build/release-artifacts -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DWITH_PRIME=ON -DWITH_GPU_CUDA=ON -DNEXUSMINER_STATIC_OPENSSL=OFF \
+            "-DNEXUSMINER_NOISE_CORE_SOURCE=$GITHUB_WORKSPACE/core" \
             -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.8/bin/nvcc \
             '-DCMAKE_CUDA_ARCHITECTURES=61;75;80;86;89;90' 2>&1 | tee configure.log
           grep -q 'PRIME big integer backend:' configure.log
@@ -215,6 +240,7 @@ jobs:
       - name: Build and host tests
         run: |
           set -euxo pipefail
+          export RUSTUP_TOOLCHAIN=stable
           cmake --build build/release-artifacts --parallel 2
           /usr/local/cuda-12.8/bin/cuobjdump --list-elf build/release-artifacts/NexusMiner | tee cuda-architectures.log
           for arch in 61 75 80 86 89 90; do
@@ -236,6 +262,9 @@ jobs:
           cp build/release-artifacts/_deps/asio-src/asio/COPYING "dist/$name/third-party-licenses/asio.txt"
           cp build/release-artifacts/_deps/asio-src/asio/LICENSE_1_0.txt "dist/$name/third-party-licenses/boost.txt"
           cp build/release-artifacts/_deps/primesieve-src/COPYING "dist/$name/third-party-licenses/primesieve.txt"
+          export RUSTUP_TOOLCHAIN=stable
+          python3 scripts/package-noise-licenses.py core "dist/$name/third-party-licenses/mining-noise"
+          git -C core rev-parse HEAD > "dist/$name/NOISE_CORE_COMMIT.txt"
           curl -fsSL https://docs.nvidia.com/cuda/archive/12.8.0/eula/index.html > "dist/$name/third-party-licenses/nvidia-cuda-eula.html"
           git rev-parse HEAD > "dist/$name/SOURCE_COMMIT.txt"
           git -C build/release-artifacts/_deps/primesieve-src rev-parse HEAD > "dist/$name/PRIMESIEVE_COMMIT.txt"

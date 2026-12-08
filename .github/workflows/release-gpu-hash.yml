@@ -14,6 +14,7 @@ on:
       - 'cmake/**'
       - 'src/**'
       - 'include/**'
+      - 'scripts/**'
       - 'configs/**'
       - 'example.miner.config'
   push:
@@ -29,6 +30,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: NamecoinGithub/LLL-TAO
+          ref: 3020dca5871fca905f254eb7cbd346b1a49e7f2a
+          path: core
+          persist-credentials: false
       - name: Install CUDA toolkit and dependencies
         shell: bash
         run: |
@@ -37,12 +44,15 @@ jobs:
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           sudo apt-get update -qq
           sudo apt-get install -y ninja-build libssl-dev cuda-nvcc-12-8 cuda-cudart-dev-12-8 cuda-profiler-api-12-8 cuda-cuobjdump-12-8
+          rustup toolchain install stable --profile minimal
       - name: Configure
         shell: bash
         run: |
           set -euxo pipefail
+          export RUSTUP_TOOLCHAIN=stable
           cmake -S . -B build/cuda-hash -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DWITH_PRIME=OFF -DWITH_GPU_CUDA=ON -DNEXUSMINER_STATIC_OPENSSL=OFF \
+            "-DNEXUSMINER_NOISE_CORE_SOURCE=$GITHUB_WORKSPACE/core" \
             -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.8/bin/nvcc \
             '-DCMAKE_CUDA_ARCHITECTURES=61;75;80;86;89;90' 2>&1 | tee configure.log
           grep -q 'CUDA compiler identification is NVIDIA' configure.log
@@ -51,6 +61,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
+          export RUSTUP_TOOLCHAIN=stable
           cmake --build build/cuda-hash --parallel 2
           /usr/local/cuda-12.8/bin/cuobjdump --list-elf build/cuda-hash/NexusMiner | tee cuda-architectures.log
           for arch in 61 75 80 86 89 90; do grep -q "sm_$arch" cuda-architectures.log; done
@@ -69,6 +80,9 @@ jobs:
           cp build/cuda-hash/_deps/nlohmann_json-src/LICENSE.MIT "dist/$name/third-party-licenses/nlohmann-json.txt"
           cp build/cuda-hash/_deps/asio-src/asio/COPYING "dist/$name/third-party-licenses/asio.txt"
           cp build/cuda-hash/_deps/asio-src/asio/LICENSE_1_0.txt "dist/$name/third-party-licenses/boost.txt"
+          export RUSTUP_TOOLCHAIN=stable
+          python3 scripts/package-noise-licenses.py core "dist/$name/third-party-licenses/mining-noise"
+          git -C core rev-parse HEAD > "dist/$name/NOISE_CORE_COMMIT.txt"
           curl -fsSL https://docs.nvidia.com/cuda/archive/12.8.0/eula/index.html > "dist/$name/third-party-licenses/nvidia-cuda-eula.html"
           git rev-parse HEAD > "dist/$name/SOURCE_COMMIT.txt"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
@@ -82,7 +96,15 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: NVIDIA CUDA hash (windows-x86_64)
+    name: NVIDIA CUDA ${{ matrix.variant }} (windows-x86_64)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: hash-only
+            prime: 'OFF'
+          - variant: prime
+            prime: 'ON'
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
@@ -122,19 +144,27 @@ jobs:
         with:
           path: vcpkg/installed
           key: windows-2022-vcpkg-c4c072aa-x64-windows-openssl-gmp-boost
-      - name: Install OpenSSL
+      - name: Install release libraries
         shell: pwsh
         run: |
-          & "$env:GITHUB_WORKSPACE\vcpkg\vcpkg.exe" install --triplet x64-windows openssl
+          $libraries = @('openssl')
+          if ('${{ matrix.prime }}' -eq 'ON') { $libraries += @('gmp', 'boost-integer', 'boost-multiprecision') }
+          & "$env:GITHUB_WORKSPACE\vcpkg\vcpkg.exe" install --triplet x64-windows @libraries
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Configure
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cmake --preset windows-msvc "-DCMAKE_TOOLCHAIN_FILE=$env:GITHUB_WORKSPACE/vcpkg/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows -DWITH_PRIME=OFF -DWITH_GPU_CUDA=ON -DNEXUSMINER_STATIC_OPENSSL=OFF "-DCMAKE_CUDA_ARCHITECTURES=61;75;80;86;89;90" 2>&1 | Tee-Object -FilePath configure.log
+          $primeArgs = @()
+          if ('${{ matrix.prime }}' -eq 'ON') {
+            $primeArgs += "-DGMP_INCLUDES=$env:GITHUB_WORKSPACE/vcpkg/installed/x64-windows/include"
+            $primeArgs += "-DGMP_LIBRARIES=$env:GITHUB_WORKSPACE/vcpkg/installed/x64-windows/lib/gmp.lib"
+          }
+          cmake --preset windows-msvc "-DCMAKE_TOOLCHAIN_FILE=$env:GITHUB_WORKSPACE/vcpkg/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows "-DWITH_PRIME=${{ matrix.prime }}" -DWITH_GPU_CUDA=ON -DNEXUSMINER_STATIC_OPENSSL=OFF "-DCMAKE_CUDA_ARCHITECTURES=61;75;80;86;89;90" @primeArgs 2>&1 | Tee-Object -FilePath configure.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Select-String -Quiet -Path configure.log -Pattern 'CUDA compiler identification is NVIDIA')) { throw 'CUDA compiler is missing' }
-          if (-not (Select-String -Quiet -Path build/windows-msvc/CMakeCache.txt -Pattern '^WITH_PRIME:BOOL=OFF$')) { throw 'Prime support is unexpectedly enabled' }
+          if (-not (Select-String -Quiet -Path build/windows-msvc/CMakeCache.txt -Pattern '^WITH_PRIME:BOOL=${{ matrix.prime }}$')) { throw 'Unexpected Prime configuration' }
+          if ('${{ matrix.prime }}' -eq 'ON' -and -not (Select-String -Quiet -Path configure.log -Pattern 'PRIME big integer backend:')) { throw 'Prime support is missing' }
       - name: Build and host tests
         shell: pwsh
         run: |
@@ -157,7 +187,7 @@ jobs:
           $env:PATH = "$env:GITHUB_WORKSPACE\vcpkg\installed\x64-windows\bin;$env:PATH"
           $version = (& build/windows-msvc/Release/NexusMiner.exe --version)
           if ($LASTEXITCODE -ne 0 -or $version -notmatch '^NexusMiner version: (\d+\.\d+\.\d+)$') { throw "Unexpected version: $version" }
-          $name = "NexusMiner-$($Matches[1])-windows-x86_64-nvidia-cuda-hash-only"
+          $name = "NexusMiner-$($Matches[1])-windows-x86_64-nvidia-cuda-${{ matrix.variant }}"
           New-Item -ItemType Directory -Force "dist\$name\third-party-licenses" | Out-Null
           Copy-Item build/windows-msvc/Release/NexusMiner.exe, README.md, BUILD.md, COPYING, example.miner.config "dist\$name"
           Copy-Item configs "dist\$name\configs" -Recurse
@@ -167,6 +197,12 @@ jobs:
           Copy-Item build/windows-msvc/_deps/asio-src/asio/COPYING "dist\$name\third-party-licenses\asio.txt"
           Copy-Item build/windows-msvc/_deps/asio-src/asio/LICENSE_1_0.txt "dist\$name\third-party-licenses\boost.txt"
           Copy-Item vcpkg/installed/x64-windows/share/openssl/copyright "dist\$name\third-party-licenses\openssl.txt"
+          if ('${{ matrix.prime }}' -eq 'ON') {
+            Copy-Item vcpkg/installed/x64-windows/bin/*.dll "dist\$name" -Force
+            Copy-Item vcpkg/installed/x64-windows/share/gmp/copyright "dist\$name\third-party-licenses\gmp.txt"
+            Copy-Item build/windows-msvc/_deps/primesieve-src/COPYING "dist\$name\third-party-licenses\primesieve.txt"
+            git -C build/windows-msvc/_deps/primesieve-src rev-parse HEAD | Set-Content -Encoding ascii "dist\$name\PRIMESIEVE_COMMIT.txt"
+          }
           Invoke-WebRequest -Uri https://docs.nvidia.com/cuda/archive/12.8.0/eula/index.html -OutFile "dist\$name\third-party-licenses\nvidia-cuda-eula.html"
           git rev-parse HEAD | Set-Content -Encoding ascii "dist\$name\SOURCE_COMMIT.txt"
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
@@ -177,7 +213,7 @@ jobs:
           "$hash  $name.zip" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: nvidia-cuda-hash-windows-x86_64
+          name: nvidia-cuda-${{ matrix.variant }}-windows-x86_64
           path: |
             dist/*.zip
             dist/SHA256SUMS.txt
