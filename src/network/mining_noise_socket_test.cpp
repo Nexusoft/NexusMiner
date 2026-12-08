@@ -48,11 +48,15 @@ struct Exchange
     explicit Exchange(const std::filesystem::path& home, std::size_t incomplete_bytes = 0, bool idle_first = false)
         : incomplete_bytes(incomplete_bytes), idle_first(idle_first)
     {
-        NexusMiningNoise* raw = nullptr;
-        const auto identity = home / "server.key";
-        check(nexus_mining_noise_server(NEXUS_NOISE_STATELESS, identity.c_str(), &raw) == 0,
-              "start Noise server");
-        responder.reset(raw);
+        NexusMiningNoiseIdentity* raw_identity = nullptr;
+        const auto key_file = home / "server.key";
+        check(nexus_mining_noise_identity_load(key_file.c_str(), &raw_identity) == 0, "load Noise identity");
+        const std::unique_ptr<NexusMiningNoiseIdentity, decltype(&nexus_mining_noise_identity_free)> identity{
+            raw_identity, nexus_mining_noise_identity_free};
+        NexusMiningNoise* raw_responder = nullptr;
+        check(nexus_mining_noise_server_from_identity(NEXUS_NOISE_STATELESS, identity.get(), &raw_responder) == 0,
+              "start Noise server from loaded identity");
+        responder.reset(raw_responder);
 
         payload = std::make_shared<Payload>(EncryptedPacketSizes::max_plaintext + 37, 0x7b);
         tail = std::make_shared<Payload>(Payload{0xff, 0x19, 0x38});
