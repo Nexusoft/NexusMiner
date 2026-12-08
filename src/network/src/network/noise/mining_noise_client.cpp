@@ -1,31 +1,6 @@
 #include "network/noise/mining_noise_client.hpp"
 
-#include <cerrno>
-#include <cstdlib>
-#include <filesystem>
-#include <stdexcept>
-#include <sys/stat.h>
-#include <unistd.h>
-
 namespace nexusminer::network::noise {
-
-std::string MiningNoiseClient::endpoint_pin_file(const std::string& numeric_address, std::uint16_t port)
-{
-    const char* home = std::getenv("HOME");
-    if (!home || !std::filesystem::path(home).is_absolute())
-        throw std::runtime_error("HOME must be an absolute path for mining Noise pins");
-    const auto directory = std::filesystem::path(home) / ".nexusminer-noise";
-    if (::mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST)
-        throw std::runtime_error("Cannot create the mining Noise pin directory");
-    struct stat info{};
-    if (::lstat(directory.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) ||
-        info.st_uid != ::geteuid() || (info.st_mode & 0077) != 0)
-        throw std::runtime_error("Mining Noise pin directory must be private and user-owned");
-    if (numeric_address.find_first_not_of("0123456789abcdefABCDEF.:%") != std::string::npos ||
-        numeric_address.empty())
-        throw std::runtime_error("Invalid numeric mining Noise endpoint");
-    return (directory / (numeric_address + "-" + std::to_string(port) + ".pin")).string();
-}
 
 std::string MiningNoiseClient::key_hex(const ServerKey& key)
 {

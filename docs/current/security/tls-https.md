@@ -46,10 +46,21 @@ Use the ordinary mining port (`8323` for legacy or `9323` for stateless);
 do not enable certificate-based mining TLS at the same time.
 
 The miner saves first-use keys in its private `$HOME/.nexusminer-noise`
-directory, scoped to the connected IP and mining port. The first connection
-can be intercepted; establish initial trust over a trusted connection, such
-as loopback on the node itself, and compare the logged public key when
-enrolling a remote miner. Key changes fail closed without plaintext fallback.
+directory, keyed by the configured hostname or IP address and mining
+port. DNS changes do not reset trust, distinct failover peers have their
+own pins, and scoped IPv6 addresses use the numeric interface ID. The
+first connection can be intercepted; establish initial trust over a
+trusted connection, such as loopback on the node itself, and compare the
+logged public key when enrolling a remote miner. Key changes fail closed
+without plaintext fallback.
+
+Earlier pilot builds used resolved IP addresses for hostname pins. If
+upgrading from one of those builds, verify the logged key against the
+previous pin or with the node operator when enrolling the hostname pin.
+
+Noise allows 15 seconds for initial Falcon authentication and 5 seconds
+to finish an encrypted record after its first byte arrives. The record
+deadline does not apply while the miner is idle between records.
 
 `bash scripts/test-mining-noise.sh /path/to/LLL-TAO` checks the shared library
 and adapter. `python3 scripts/test-mining-noise-live.py /path/to/nexus

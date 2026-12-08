@@ -16,6 +16,7 @@
 #include <cassert>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -46,7 +47,13 @@ public:
 
     void close() override
     {
+        if (m_closed) {
+            return;
+        }
         m_closed = true;
+        if (on_close) {
+            on_close();
+        }
     }
 
     ProtocolLane get_protocol_lane() const override
@@ -57,6 +64,7 @@ public:
     std::size_t transmit_count() const { return m_transmissions.size(); }
     bool closed() const { return m_closed; }
     const std::vector<network::Payload>& transmissions() const { return m_transmissions; }
+    std::function<void()> on_close;
 
 private:
     network::Endpoint m_remote_endpoint;
@@ -86,7 +94,7 @@ public:
     }
 
     network::Connection::Sptr connect(network::Endpoint remote_endpoint,
-                                      network::Connection::Handler handler) override
+                                      network::Connection::Handler handler, std::string_view) override
     {
         auto connection = std::make_shared<MockConnection>(remote_endpoint);
         m_connections.push_back(connection);
@@ -453,6 +461,36 @@ void test_connect_callback_reports_auth_failure_on_login_kickoff()
     assert(!node_session->is_authenticated());
 
     std::cout << "  ✓ connect() failure is reported when auth cannot even start" << std::endl;
+}
+
+void test_noise_initial_authentication_timeout()
+{
+    auto io_context = std::make_shared<asio::io_context>();
+    config::Config config(make_logger("test_logger_noise_auth_timeout"));
+    config.set_mining_mode(config::Mining_mode::HASH);
+    config.set_enable_noise(true);
+
+    auto socket = std::make_shared<MockSocket>(io_context);
+    auto node_session = make_node_session(io_context, config, socket, "TEST_NOISE_AUTH_TIMEOUT");
+    configure_valid_auth(*node_session);
+
+    std::optional<bool> authenticated;
+    if (!node_session->connect(make_endpoint(ProtocolPorts::STATELESS_PORT),
+                               [&](bool success) { authenticated = success; }, "miner.example")) {
+        throw std::runtime_error("Noise connection did not start");
+    }
+    auto connection = socket->connection(0);
+    connection->on_close = [&] { socket->emit_connect_result(0, network::Result::connection_closed); };
+    pump_io(io_context);
+    if (authenticated || connection->transmit_count() != 1) {
+        throw std::runtime_error("Noise transport did not wait for Falcon authentication");
+    }
+
+    io_context->restart();
+    io_context->run_for(std::chrono::seconds(18));
+    if (authenticated != false || !connection->closed() || node_session->is_primary_connected()) {
+        throw std::runtime_error("Noise authentication timeout did not close and fail the connection");
+    }
 }
 
 void test_session_authenticated_handler_works_on_legacy_primary_lane()
@@ -1129,6 +1167,8 @@ int main()
 
         test_connect_callback_reports_auth_failure_on_login_kickoff();
         std::cout << std::endl;
+
+        test_noise_initial_authentication_timeout();
 
         test_session_authenticated_handler_works_on_legacy_primary_lane();
         std::cout << std::endl;

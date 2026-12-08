@@ -1614,6 +1614,9 @@ bool Worker_manager::connect(network::Endpoint const& wallet_endpoint)
     m_connection_retry_scheduled = false;
 
     // Use NodeSession to connect on the configured lane; no cross-lane fallback.
+    const std::string_view noise_peer_name = m_config.get_enable_noise()
+        ? std::string_view(m_using_failover ? m_config.get_failover_wallet_ip() : m_config.get_wallet_ip())
+        : std::string_view{};
     std::weak_ptr<Worker_manager> weak_self = shared_from_this();
     const auto generation = m_session_generation.load(std::memory_order_acquire);
     return m_primary_node_session->connect(wallet_endpoint, [weak_self, wallet_endpoint, generation](bool success) {
@@ -1843,7 +1846,7 @@ bool Worker_manager::connect(network::Endpoint const& wallet_endpoint)
             self->m_colin_agent->start();
             self->m_logger->info("[Worker_manager] Colin agent started");
         }
-    });
+    }, noise_peer_name);
 }
 
 

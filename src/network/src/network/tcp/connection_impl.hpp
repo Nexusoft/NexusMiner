@@ -11,6 +11,7 @@
 #include <spdlog/spdlog.h>
 #include <queue>
 #include <memory>
+#include <string_view>
 #include <asio/ssl.hpp>
 #include <asio/steady_timer.hpp>
 #include <openssl/x509v3.h>
@@ -37,7 +38,7 @@ class Connection_impl
 public:
     Connection_impl(std::shared_ptr<::asio::io_context> io_context,
                     Endpoint remote_endpoint, Endpoint local_endpoint, Connection::Handler handler,
-                    const tls::ClientOptions& tls_options = {});
+                    const tls::ClientOptions& tls_options = {}, std::string_view noise_peer_name = {});
     Connection_impl(std::shared_ptr<::asio::io_context> io_context,
                     std::shared_ptr<Protocol_socket> asio_socket, Endpoint remote_endpoint);
     ~Connection_impl() override;
@@ -72,8 +73,12 @@ private:
 #ifdef NEXUSMINER_ENABLE_NOISE
     void start_noise_handshake();
     void receive_noise();
+    void read_noise_record(std::shared_ptr<noise::EncryptedPacketSizes::Prefix> prefix,
+                           std::size_t prefix_bytes);
     void fail_noise(std::string detail, Result::Code code);
     std::unique_ptr<noise::MiningNoiseClient> m_noise;
+    std::unique_ptr<asio::steady_timer> m_noise_record_timer;
+    std::size_t m_noise_record_generation{0};
 #endif
     EmptyReadAction classify_empty_read();
     void change(Result::Code code);
@@ -86,6 +91,7 @@ private:
     std::shared_ptr<::asio::io_context> m_io_context;
     std::shared_ptr<Protocol_socket> m_asio_socket;
     tls::ClientOptions m_tls_options;
+    std::string m_noise_peer_name;
     std::shared_ptr<asio::ssl::stream<Protocol_socket&>> m_tls_stream;
     std::unique_ptr<asio::steady_timer> m_handshake_timer;
     bool m_secure_authenticated{false};
@@ -101,10 +107,12 @@ private:
 template<typename ProtocolDescriptionType>
 inline Connection_impl<ProtocolDescriptionType>::Connection_impl(
     std::shared_ptr<::asio::io_context> io_context, Endpoint remote_endpoint,
-    Endpoint local_endpoint, Connection::Handler handler, const tls::ClientOptions& tls_options)
+    Endpoint local_endpoint, Connection::Handler handler, const tls::ClientOptions& tls_options,
+    std::string_view noise_peer_name)
     : m_io_context{std::move(io_context)}
     , m_asio_socket{std::make_shared<Protocol_socket>(*m_io_context)}
     , m_tls_options{tls_options}
+    , m_noise_peer_name{noise_peer_name}
     , m_remote_endpoint{std::move(remote_endpoint)}
     , m_local_endpoint{std::move(local_endpoint)}
     , m_tx_queue{}
@@ -343,7 +351,8 @@ inline void Connection_impl<ProtocolDescriptionType>::start_noise_handshake()
                     const auto endpoint = get_endpoint_base<Protocol_endpoint>(client->m_remote_endpoint);
                     try
                     {
-                        const auto pin = Client::endpoint_pin_file(endpoint.address().to_string(), endpoint.port());
+                        const auto pin = Client::endpoint_pin_file(
+                            endpoint.address(), endpoint.port(), client->m_noise_peer_name);
                         const auto result = client->m_noise->verify_or_pin(pin);
                         if (result < 0)
                         {
@@ -362,6 +371,7 @@ inline void Connection_impl<ProtocolDescriptionType>::start_noise_handshake()
                         return;
                     }
                     client->m_handshake_timer->cancel();
+                    client->m_noise_record_timer = std::make_unique<asio::steady_timer>(*client->m_io_context);
                     client->m_secure_authenticated = true;
                     if (client->m_logger)
                         client->m_logger->info("[Noise] Mining transport established");
@@ -374,7 +384,35 @@ template<typename ProtocolDescriptionType>
 inline void Connection_impl<ProtocolDescriptionType>::receive_noise()
 {
     auto prefix = std::make_shared<noise::EncryptedPacketSizes::Prefix>();
-    asio::async_read(*m_asio_socket, asio::buffer(*prefix),
+    // Idle connections have no record deadline; start it only once a byte arrives.
+    m_asio_socket->async_read_some(asio::buffer(*prefix),
+        [weak = get_weak_self(), prefix, socket = m_asio_socket](const asio::error_code& error, std::size_t count) {
+            auto self = weak.lock();
+            if (!self || !self->m_connection_handler)
+                return;
+            if (error)
+            {
+                self->fail_noise("Could not read record length: " + error.message(), Result::connection_aborted);
+                return;
+            }
+            self->read_noise_record(prefix, count);
+        });
+}
+
+template<typename ProtocolDescriptionType>
+inline void Connection_impl<ProtocolDescriptionType>::read_noise_record(
+    std::shared_ptr<noise::EncryptedPacketSizes::Prefix> prefix, std::size_t prefix_bytes)
+{
+    const auto generation = ++m_noise_record_generation;
+    m_noise_record_timer->expires_after(std::chrono::seconds(5));
+    m_noise_record_timer->async_wait([weak = get_weak_self(), generation](const asio::error_code& error) {
+        if (!error)
+            if (auto self = weak.lock(); self && self->m_connection_handler &&
+                self->m_noise_record_generation == generation)
+                self->fail_noise("Encrypted record timed out", Result::connection_aborted);
+    });
+
+    const auto read_body =
         [weak = get_weak_self(), prefix, socket = m_asio_socket](const asio::error_code& error, std::size_t) {
             auto self = weak.lock();
             if (!self || !self->m_connection_handler)
@@ -397,6 +435,8 @@ inline void Connection_impl<ProtocolDescriptionType>::receive_noise()
                     auto client = weak.lock();
                     if (!client || !client->m_connection_handler)
                         return;
+                    ++client->m_noise_record_generation;
+                    client->m_noise_record_timer->cancel();
                     if (read_error)
                     {
                         client->fail_noise("Could not read encrypted record: " + read_error.message(),
@@ -421,7 +461,11 @@ inline void Connection_impl<ProtocolDescriptionType>::receive_noise()
                     if (client->m_connection_handler)
                         client->receive_noise();
                 });
-        });
+        };
+    if (prefix_bytes == prefix->size())
+        read_body({}, 0);
+    else
+        asio::async_read(*m_asio_socket, asio::buffer(*prefix) + prefix_bytes, read_body);
 }
 #endif
 
@@ -459,6 +503,8 @@ template<typename ProtocolDescriptionType>
 inline void Connection_impl<ProtocolDescriptionType>::receive()
 {
 #ifdef NEXUSMINER_ENABLE_NOISE
+    if (m_noise_record_timer)
+        m_noise_record_timer->cancel();
     if (m_noise)
     {
         receive_noise();

@@ -190,7 +190,8 @@ public:
     }
     void stop_listen() override {}
     network::Endpoint const& local_endpoint() const override { return m_local; }
-    network::Connection::Sptr connect(network::Endpoint, network::Connection::Handler handler) override {
+    network::Connection::Sptr connect(network::Endpoint, network::Connection::Handler handler,
+                                      std::string_view) override {
         auto connection = std::make_shared<MockConnection>();
         connection->close_handler = handler;
         connections.push_back(connection);

@@ -19,7 +19,8 @@ public:
     Socket_impl(std::shared_ptr<asio::io_context> io_context, Endpoint local_endpoint,
                 tls::ClientOptions const& tls_options = {});
 
-    Connection::Sptr connect(Endpoint destination, Connection::Handler handler) override;
+    Connection::Sptr connect(Endpoint destination, Connection::Handler handler,
+                             std::string_view noise_peer_name) override;
     Result::Code listen(Connect_handler handler) override;
     void stop_listen() override;
     Endpoint const& local_endpoint() const override { return m_local_endpoint; }
@@ -45,14 +46,15 @@ inline Socket_impl<ProtocolDescriptionType>::Socket_impl(
 
 
 template<typename ProtocolDescriptionType>
-inline Connection::Sptr Socket_impl<ProtocolDescriptionType>::connect(Endpoint destination, Connection::Handler handler)
+inline Connection::Sptr Socket_impl<ProtocolDescriptionType>::connect(
+    Endpoint destination, Connection::Handler handler, std::string_view noise_peer_name)
 {
     assert(handler);
     assert(destination.is_valid());
 
 	auto connection =
 		std::make_shared<Connection_impl<ProtocolDescriptionType>>(
-			m_io_context, std::move(destination), m_local_endpoint, std::move(handler), m_tls_options);
+			m_io_context, std::move(destination), m_local_endpoint, std::move(handler), m_tls_options, noise_peer_name);
 
 	if (connection->connect() == Result::ok) 
 	{
