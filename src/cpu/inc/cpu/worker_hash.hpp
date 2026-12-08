@@ -47,7 +47,8 @@ private:
 
     void run();
     void mine_loop(uint32_t thread_id, uint32_t total_threads);
-    bool difficulty_check();
+    void handle_candidate(NexusSkein& skein);
+    bool difficulty_check(NexusSkein& skein);
     std::uint64_t leading_zero_mask();  
     
     // Validation and debugging methods

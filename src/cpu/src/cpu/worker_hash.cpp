@@ -124,6 +124,7 @@ void Worker_hash::set_block(LLP::CBlock block, std::uint32_t nbits, Worker::Bloc
 
 		//calculate midstate
 		m_skein.setMessage(headerB);
+		m_skein.setNonce(m_starting_nonce);
 
 		// Log midstate calculation for debugging
 		log_midstate_calculation();
@@ -200,6 +201,7 @@ void Worker_hash::set_block(std::shared_ptr<WorkPackage> work_package, Worker::B
 
 		//calculate midstate using precomputed header bytes
 		m_skein.setMessage(headerB);
+		m_skein.setNonce(m_starting_nonce);
 
 		// Log midstate calculation for debugging
 		log_midstate_calculation();
@@ -400,7 +402,7 @@ void Worker_hash::mine_loop(uint32_t thread_id, uint32_t total_threads)
 			if (m_new_work || m_template_consumed)
 				break;
 			local_skein_opt.emplace(m_skein);  // copy-construct: nonce + midstate
-			m_skein.setNonce(m_skein.getNonce() + total_threads);  // advance shared nonce
+			m_skein.setNonce(m_skein.getNonce() + 1);  // advance shared nonce
 		}
 		NexusSkein& local_skein = *local_skein_opt;
 
@@ -468,36 +470,7 @@ void Worker_hash::mine_loop(uint32_t thread_id, uint32_t total_threads)
 				if ((keccakHash & leading_zero_mask()) == 0)
 				{
 					m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "Thread {} found a nonce candidate {}"), thread_id, nonce);
-					// Verify the difficulty — requires shared state; take lock briefly
-					std::unique_lock<std::mutex> lck(m_mtx);
-					m_skein.setNonce(nonce);  // restore candidate nonce for difficulty_check()
-					if (difficulty_check())
-					{
-						++m_met_difficulty_count;
-						// Update the block with the nonce and call the callback function
-						m_block.nNonce = nonce;
-						if (m_found_nonce_callback)
-						{
-							m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "💎 Block found! Posting to main io_context..."));
-							::asio::post(*m_io_context, [self = shared_from_this()]()
-							{
-								self->m_found_nonce_callback(self->m_config.m_internal_id, 
-									std::make_unique<Block_data>(self->m_block));
-							});
-							// Option D: stop grinding this template — the next
-							// loop iteration's check at the top of mine_loop
-							// will observe m_template_consumed and break out,
-							// dropping the worker into m_cv.wait until the
-							// next set_block.  We still hold m_mtx here so
-							// the flag is published under the same lock that
-							// the loop's predicate check takes.
-							m_template_consumed = true;
-						}
-						else
-						{
-							m_logger->debug(spdlog::fmt_lib::runtime(m_log_leader + "Miner callback function not set."));
-						}
-					}
+					handle_candidate(local_skein);
 				}
 				
 				++thread_hash_count;
@@ -560,7 +533,28 @@ void Worker_hash::update_statistics(stats::Collector& stats_collector)
 }
 
 
-bool Worker_hash::difficulty_check()
+void Worker_hash::handle_candidate(NexusSkein& skein)
+{
+	std::scoped_lock<std::mutex> lock(m_mtx);
+	if (m_stop || m_new_work || m_template_consumed || m_shutdown || !difficulty_check(skein))
+		return;
+
+	++m_met_difficulty_count;
+	if (!m_found_nonce_callback)
+		return;
+
+	m_block.nNonce = skein.getNonce();
+	m_template_consumed = true;
+	auto block = m_block;
+	auto callback = m_found_nonce_callback;
+	::asio::post(*m_io_context,
+		[callback = std::move(callback), block = std::move(block),
+		 id = m_config.m_internal_id]() mutable {
+			callback(id, std::make_unique<Block_data>(block));
+		});
+}
+
+bool Worker_hash::difficulty_check(NexusSkein& skein)
 {
 	//perform additional difficulty filtering prior to submitting the nonce 
 	
@@ -579,8 +573,8 @@ bool Worker_hash::difficulty_check()
 	decodeBits(nbits_to_use, leadingZerosRequired, difficultyTest64);
 	
 	// Recalculate and validate hash outputs
-	m_skein.calculateHash();
-	NexusSkein::stateType skeinHash = m_skein.getHash();
+	skein.calculateHash();
+	NexusSkein::stateType skeinHash = skein.getHash();
 	
 	// Validate Skein output in difficulty check
 	if (!validate_skein_output(skeinHash))
@@ -618,7 +612,7 @@ bool Worker_hash::difficulty_check()
 			keccakHash, difficultyTest64);
 		
 		// Log detailed payload information for successful nonce
-		log_skein_state(skeinHash, m_skein.getNonce());
+		log_skein_state(skeinHash, skein.getNonce());
 		
 		return true;
 	}

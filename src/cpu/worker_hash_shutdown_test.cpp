@@ -44,6 +44,38 @@ struct Worker_hash_test_access
         std::scoped_lock<std::mutex> lck(worker.m_mtx);
         worker.m_template_consumed = value;
     }
+
+    static std::uint64_t nonce(Worker_hash& worker)
+    {
+        std::scoped_lock lock(worker.m_mtx);
+        return worker.m_skein.getNonce();
+    }
+
+    static void prepare_candidate(Worker_hash& worker, bool new_work)
+    {
+        std::scoped_lock lock(worker.m_mtx);
+        worker.m_stop = false;
+        worker.m_new_work = new_work;
+        worker.m_skein.setNonce(10000);
+    }
+
+    static bool try_candidate(Worker_hash& worker, std::uint64_t nonce)
+    {
+        NexusSkein candidate = [&] {
+            std::scoped_lock lock(worker.m_mtx);
+            return worker.m_skein;
+        }();
+        candidate.setNonce(nonce);
+        worker.handle_candidate(candidate);
+        return load_template_consumed(worker);
+    }
+
+    static void replace_state(Worker_hash& worker, Worker::Block_found_handler callback)
+    {
+        std::scoped_lock lock(worker.m_mtx);
+        worker.m_found_nonce_callback = std::move(callback);
+        worker.m_block.nHeight = 99;
+    }
 };
 }
 
@@ -195,6 +227,61 @@ void test_template_consumed_is_cleared_by_set_block()
 
     assert(!cpu::Worker_hash_test_access::load_template_consumed(*worker));
 }
+
+void test_work_package_nonce_and_candidate_snapshot()
+{
+    using Access = cpu::Worker_hash_test_access;
+    install_test_logger();
+    auto io = std::make_shared<asio::io_context>();
+    config::Worker_config cfg;
+    cfg.m_id = "candidate-test";
+    cfg.m_internal_id = 5;
+    // The persistent thread exits without mining, allowing deterministic
+    // inspection of the production work and candidate paths.
+    cfg.m_worker_mode = config::Worker_config_gpu{};
+    auto worker = std::make_shared<cpu::Worker_hash>(io, cfg);
+    LLP::CBlock block;
+    block.nChannel = 2;
+    block.nHeight = 42;
+    block.nBits = 0x807fffff;
+    block.nNonce = 123;
+    int old_calls = 0;
+    int new_calls = 0;
+    std::uint64_t submitted_nonce = 0;
+    bool correct_height = false;
+    Worker::Block_found_handler old_callback =
+        [&](std::uint32_t, std::unique_ptr<Block_data>&& found) {
+            ++old_calls;
+            submitted_nonce = found->nNonce;
+            correct_height = found->nHeight == 42;
+        };
+    auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+
+    worker->set_block(std::make_shared<WorkPackage>(block, 0), old_callback);
+    require(Access::nonce(*worker) == (std::uint64_t{5} << 48),
+            "WorkPackage must start at the worker's nonce shard");
+    Access::prepare_candidate(*worker, true);
+    require(!Access::try_candidate(*worker, 1),
+            "replaced work must not submit a candidate");
+    Access::prepare_candidate(*worker, false);
+    std::uint64_t winning_nonce = 0;
+    for (std::uint64_t nonce = 1; nonce < 100; ++nonce) {
+        if (Access::try_candidate(*worker, nonce)) {
+            winning_nonce = nonce;
+            break;
+        }
+    }
+    require(winning_nonce != 0, "expected a candidate below the easy target");
+    require(Access::nonce(*worker) == 10000, "candidate validation rewound the shared nonce");
+    Access::replace_state(*worker,
+        [&](std::uint32_t, std::unique_ptr<Block_data>&&) { ++new_calls; });
+    io->run();
+    require(old_calls == 1 && new_calls == 0 && correct_height &&
+            submitted_nonce == winning_nonce,
+            "queued submission must retain its original callback and block");
+}
 }
 
 int main()
@@ -208,5 +295,7 @@ int main()
     std::cout << "Test: Worker_hash set_block clears template_consumed flag (Option D)..." << std::endl;
     test_template_consumed_is_cleared_by_set_block();
     std::cout << "  [PASS] Worker_hash re-armed after a fresh template cleared the consumed flag" << std::endl;
+    test_work_package_nonce_and_candidate_snapshot();
+    std::cout << "  [PASS] WorkPackage nonce sharding and candidate snapshots" << std::endl;
     return 0;
 }
