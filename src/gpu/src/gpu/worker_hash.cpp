@@ -307,13 +307,9 @@ void Worker_hash::run()
         // NOT keep `local_nonce` as a separate variable from local_block.nNonce.
         // cuda_sk1024_hash's contract (sk1024.cu:758-829, sk1024.h:21-38) is
         // that `TheNonce` must alias `((uint64_t*)TheData)[26]`: the kernel
-        // advances the nonce by mutating TheData[26] on the non-winner path
-        // and computes hashes_done as `doneNonce - first_nonce + 1` where
-        // `first_nonce = TheNonce` snapshotted at entry.  If TheNonce and
-        // TheData[26] drift apart between iterations, hashes_done is reported
-        // against a stale baseline and grows quadratically (`K(K+1)/2 · T`
-        // instead of `K · T`) — the "INF MH/s" failure mode that PR #343 was
-        // originally written to prevent.  Pre-PR #681 the kernel was called
+        // advances the nonce on the non-winner path. If TheNonce and
+        // TheData[26] drift apart between iterations, the searched header
+        // and nonce cursor no longer describe the same work. Pre-PR #681 the kernel was called
         // with m_block.nNonce by-reference, which preserved that aliasing.
         // PR #681's snapshot block introduced a separate `local_nonce` that
         // only updated on a winner, breaking the invariant.  We restore the
@@ -397,8 +393,7 @@ bool Worker_hash::step_once(Block_data& local_block,
     // a concurrent set_block() cannot tear them mid-kernel.  We pass
     // local_block.nNonce by-reference (see snapshot-block comment
     // above for the kernel-contract rationale) so the kernel's
-    // "advance TheData[26], leave TheNonce alone on miss" semantics
-    // remain coherent across iterations.
+    // nonce slot advances coherently across iterations.
     bool found = cuda_sk1024_hash(
         local_device_id,
         reinterpret_cast<uint32_t*>(&local_block.nVersion),

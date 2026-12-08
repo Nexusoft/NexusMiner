@@ -6,9 +6,9 @@
 //
 // What is tested
 // --------------
-//  1. K non-winner iterations accumulate exactly K*(throughput+1) hashes
+//  1. K non-winner iterations accumulate exactly K*throughput hashes
 //     in m_hashes (the "linear vs quadratic" invariant; a regression of the
-//     PR #681 local_nonce fix would produce K(K+1)/2*(throughput+1) here).
+//     PR #681 local_nonce fix would produce quadratic growth here).
 //  2. The static_assert at the top of worker_hash.cpp compiles — verified
 //     simply by the fact that this translation unit links against the file.
 //  3. Three consecutive keccak mismatches cause m_running to flip to false,
@@ -208,9 +208,9 @@ nexusminer::Block_data make_block(std::uint64_t starting_nonce)
 }  // namespace
 
 // ---- Test 1: linear hashes accumulation -------------------------------
-// K non-winner iterations must accumulate exactly K*(throughput+1) hashes.
+// K non-winner iterations must accumulate exactly K*throughput hashes.
 // A regression of the PR #681 local_nonce fix would produce
-// K*(K+1)/2*(throughput+1) — quadratic in K.
+// K*(K+1)/2*throughput — quadratic in K.
 
 void test_linear_hashes_accumulation()
 {
@@ -246,13 +246,11 @@ void test_linear_hashes_accumulation()
     }
 
     const std::uint64_t total  = TA::drain_hashes(*worker);
-    // Each non-winner call reports T+1 hashes
-    // (done_nonce - first_nonce + 1 = T + 1 because done_nonce = first_nonce + T).
-    const std::uint64_t expect_linear    = static_cast<std::uint64_t>(K) * (T + 1u);
-    const std::uint64_t expect_quadratic = static_cast<std::uint64_t>(K) * (K + 1u) / 2u * (T + 1u);
+    const std::uint64_t expect_linear    = static_cast<std::uint64_t>(K) * T;
+    const std::uint64_t expect_quadratic = static_cast<std::uint64_t>(K) * (K + 1u) / 2u * T;
 
     check(total == expect_linear,
-          "hashes accumulation is linear K*(T+1), not quadratic");
+          "hashes accumulation is linear K*T, not quadratic");
     check(total != expect_quadratic || K <= 1,
           "hashes accumulation is NOT the pre-fix quadratic value");
     check(TA::is_running(*worker), "worker still running after K miss iterations");

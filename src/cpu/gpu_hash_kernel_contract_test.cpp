@@ -8,8 +8,7 @@
 //   * `TheNonce` (uint64_t&) must alias `((uint64_t*)TheData)[26]`.
 //   * On every call the kernel snapshots `first_nonce = TheNonce`.
 //   * On a non-winner the kernel advances TheData[26] by `throughput` and
-//     reports `*hashes_done = doneNonce - first_nonce + 1`, where
-//     `doneNonce` is the *new* TheData[26].
+//     reports exactly `throughput` hashes.
 //   * On a winner the kernel writes `TheNonce = foundNonce` (re-anchoring
 //     the by-ref) and reports `*hashes_done = foundNonce - first_nonce + 1`.
 // If the caller breaks the aliasing — e.g. PR #681 introduced a separate
@@ -44,6 +43,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include "../gpu/src/gpu/cuda_hash/hash_batch.hpp"
 
 namespace {
 
@@ -66,9 +66,7 @@ void check(bool ok, const char* label)
 // kNoWinner if it should miss this call).  `keccak_mismatch` simulates a
 // post-winner CPU-revalidation failure (winner found but rejected).
 //
-// Returns true on a credited winner, false otherwise.  Mirrors the kernel's
-// semantics for *hashes_done at sk1024.cu:797, 812, and the post-loop write
-// (now using the explicit `doneNonce >= first_nonce` overflow check).
+// Exercise the real batch logic with a controlled search and verifier.
 constexpr std::uint64_t kNoWinner = 0xffffffffffffffffull;
 
 bool fake_kernel(std::uint64_t* TheData,
@@ -79,35 +77,20 @@ bool fake_kernel(std::uint64_t* TheData,
                  bool keccak_mismatch_on_winner,
                  std::uint32_t* keccak_mismatches)
 {
-    const std::uint64_t first_nonce = TheNonce;
-    std::uint64_t* nonce_slot = &TheData[26];
-
-    if (winning_nonce != kNoWinner) {
-        // Winner branch — kernel writes the winning nonce into TheData[26].
-        *nonce_slot = winning_nonce;
-        if (!keccak_mismatch_on_winner) {
-            TheNonce = winning_nonce;  // re-anchor by-ref
-            *hashes_done = winning_nonce - first_nonce + 1;
-            return true;
-        }
-        // Keccak-mismatch path (sk1024.cu:802-816): do NOT credit hashes,
-        // do NOT re-anchor TheNonce, increment the out-counter.
-        if (keccak_mismatches) {
-            *keccak_mismatches += 1;
-        }
-        *hashes_done = 0;
-        return false;
-    }
-
-    // Non-winner branch — advance the data buffer by `throughput`.
-    *nonce_slot += throughput;
-    const std::uint64_t doneNonce = *nonce_slot;
-    if (doneNonce >= first_nonce) {  // overflow-safe variant of the §4(3) fix
-        *hashes_done = doneNonce - first_nonce + 1;
-    } else {
-        *hashes_done = 0;
-    }
-    return false;
+    assert(&TheData[26] == &TheNonce);
+    return nexusminer::gpu::process_hash_batch(
+        TheNonce, *hashes_done, throughput, keccak_mismatches,
+        [winning_nonce](std::uint64_t start, std::uint32_t count) {
+            const auto offset = winning_nonce - start;
+            return winning_nonce != kNoWinner && offset < count
+                ? static_cast<std::uint32_t>(offset)
+                : UINT32_MAX;
+        },
+        [keccak_mismatch_on_winner] {
+            return keccak_mismatch_on_winner
+                ? nexusminer::gpu::Hash_candidate::mismatch
+                : nexusminer::gpu::Hash_candidate::valid;
+        });
 }
 
 // Mirrors Worker_hash::run()'s snapshot-then-loop structure (Variant B).
@@ -152,32 +135,19 @@ std::uint64_t run_inner_loop(std::uint64_t starting_nonce,
 
 void test_local_nonce_no_inflation_after_K_iterations()
 {
-    // The whole point of Variant B of §3.  A pre-fix Worker_hash::run()
-    // would report sum_{k=1..K} (k * T + 1) = T * K(K+1)/2 + K hashes
-    // here.  Variant B reports exactly K * T (the +0/+1 fencepost is
-    // eaten by the "doneNonce - first_nonce + 1" exact-window math
-    // because each iteration's first_nonce == previous-iteration's
-    // doneNonce).
+    // Each batch credits its exact number of attempted nonces.
     const std::uint32_t T = 1u << 20;        // 1,048,576 hashes per call
     const int K = 64;                        // arbitrary, > 1 to demonstrate
     const std::uint64_t start = 0x1234'0000'0000'0000ull;
 
     const std::uint64_t total = run_inner_loop(start, T, K);
 
-    // Each iteration k (0-indexed) reports (T - 0 + 1) hashes
-    // because doneNonce = first_nonce + T and the kernel's reported
-    // hashes_done is `doneNonce - first_nonce + 1` (the +1 is the
-    // inclusive-window fencepost from sk1024.cu's hashes_done math).
-    // So per-iter is exactly T+1, and the cumulative across K iterations
-    // is K*(T+1) = K*T + K — linear in K.  The pre-fix quadratic value
-    // (which is what an actual operator hash-rate dashboard would have
-    // shown under PR #681) is K(K+1)/2 * T + K.
-    const std::uint64_t expected = static_cast<std::uint64_t>(K) * T + K;
+    const std::uint64_t expected = static_cast<std::uint64_t>(K) * T;
     const std::uint64_t buggy_quadratic =
-        static_cast<std::uint64_t>(K) * (K + 1) / 2 * T + K;
+        static_cast<std::uint64_t>(K) * (K + 1) / 2 * T;
 
     check(total == expected,
-          "Variant B: cumulative hashes is K*T+K (linear), not K(K+1)/2*T+K");
+          "cumulative hashes is K*T (linear)");
     check(total != buggy_quadratic || K <= 1,
           "Variant B: cumulative hashes is NOT the pre-fix quadratic value");
 
@@ -204,10 +174,10 @@ void test_winner_reports_correct_window_size()
         /*winning_nonce_at_iter=*/win_nonce,
         /*winner_iter=*/winner_iter);
 
-    // First three iterations report (T+1) each (linear, per Variant B).
+    // First three iterations report T each.
     // Winner iteration reports (win_nonce - (start + 3*T) + 1) = 1235.
     const std::uint64_t expected =
-        3ull * (T + 1) + (win_nonce - (start + 3ull * T) + 1);
+        3ull * T + (win_nonce - (start + 3ull * T) + 1);
     check(total == expected,
           "Winner iteration reports (foundNonce - first_nonce + 1) hashes");
 }
@@ -234,10 +204,76 @@ void test_keccak_mismatch_branch_credits_zero_hashes()
         /*winner_keccak_mismatch=*/true,
         /*keccak_mismatches=*/&mismatches);
 
-    // 5 clean iterations report (T+1) each; the 6th (mismatch) reports 0.
-    const std::uint64_t expected = 5ull * (T + 1);
+    // 5 clean iterations report T each; the 6th (mismatch) reports 0.
+    const std::uint64_t expected = 5ull * T;
     check(total == expected, "keccak mismatch credits 0 hashes for the suspect window");
     check(mismatches == 1, "keccak mismatch increments out-counter");
+}
+
+void test_batch_candidate_retry_and_wrap()
+{
+    using nexusminer::gpu::Hash_candidate;
+    std::uint64_t target[16] = {};
+    std::uint64_t proof[16] = {};
+    target[15] = proof[15] = 4;
+    target[14] = 5;
+    proof[14] = 6;
+    check(nexusminer::gpu::classify_hash(proof, target) == Hash_candidate::partial,
+          "equal high word with excessive lower word is a partial match");
+    proof[14] = 4;
+    check(nexusminer::gpu::classify_hash(proof, target) == Hash_candidate::valid,
+          "lower words can make a high-word tie valid");
+    proof[14] = 5;
+    check(nexusminer::gpu::classify_hash(proof, target) == Hash_candidate::valid,
+          "hash equal to target is valid");
+    proof[15] = 5;
+    check(nexusminer::gpu::classify_hash(proof, target) == Hash_candidate::mismatch,
+          "hash above the high-word prefilter is a GPU mismatch");
+
+    std::uint64_t nonce = 100;
+    std::uint64_t hashes = 0;
+    std::uint32_t mismatches = 0;
+    int calls = 0;
+    bool found = nexusminer::gpu::process_hash_batch(
+        nonce, hashes, 10, &mismatches,
+        [&](std::uint64_t start, std::uint32_t count) {
+            ++calls;
+            if (calls == 1) {
+                check(start == 100 && count == 10, "initial batch range");
+                return 2u;
+            }
+            check(start == 103 && count == 7, "partial match retries remaining range");
+            return 3u;
+        },
+        [&] { return nonce == 102 ? Hash_candidate::partial : Hash_candidate::valid; });
+    check(found && nonce == 106 && hashes == 7 && mismatches == 0,
+          "later full-target match survives a partial match");
+
+    nonce = UINT64_MAX - 1;
+    hashes = 0;
+    found = nexusminer::gpu::process_hash_batch(
+        nonce, hashes, 3, &mismatches,
+        [](std::uint64_t, std::uint32_t) { return 1u; },
+        [&] {
+            check(nonce == UINT64_MAX, "maximum nonce is a valid candidate");
+            return Hash_candidate::valid;
+        });
+    check(found && nonce == UINT64_MAX && hashes == 2, "maximum nonce is not a sentinel");
+
+    nonce = UINT64_MAX - 1;
+    found = nexusminer::gpu::process_hash_batch(
+        nonce, hashes, 3, &mismatches,
+        [](std::uint64_t, std::uint32_t) { return UINT32_MAX; },
+        [] { return Hash_candidate::valid; });
+    check(!found && nonce == 1 && hashes == 3, "wrapped miss credits the entire batch");
+
+    nonce = 100;
+    found = nexusminer::gpu::process_hash_batch(
+        nonce, hashes, 10, &mismatches,
+        [](std::uint64_t, std::uint32_t) { return 5u; },
+        [] { return Hash_candidate::mismatch; });
+    check(!found && nonce == 100 && hashes == 0 && mismatches == 1,
+          "mismatch restores the original window and credits nothing");
 }
 
 void test_per_worker_nonce_sharding()
@@ -345,6 +381,7 @@ int main()
     test_local_nonce_no_inflation_after_K_iterations();
     test_winner_reports_correct_window_size();
     test_keccak_mismatch_branch_credits_zero_hashes();
+    test_batch_candidate_retry_and_wrap();
     test_per_worker_nonce_sharding();
     test_keccak_three_consecutive_trips_offline();
     test_keccak_winner_resets_consecutive();
