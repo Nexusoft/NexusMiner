@@ -13,16 +13,18 @@
 //     simply by the fact that this translation unit links against the file.
 //  3. Three consecutive keccak mismatches cause m_running to flip to false,
 //     stopping the worker (kKeccakMismatchFaultThreshold = 3).
+//  4. Work rotation preserves device constants until the active kernel returns
+//     and discards stale winners, hashes, and keccak mismatches.
 //
 // Test strategy
 // -------------
 // We instantiate a real gpu::Worker_hash (via shared_ptr, as required by
 // enable_shared_from_this).  The stubs satisfy all CUDA calls; the
-// background run() thread starts and blocks on the condition variable (no
-// set_block() is called, so m_new_work stays false).  We call step_once()
-// directly through the Worker_hash_test_access friend struct, bypassing the
-// thread and driving the inner loop deterministically.
+// step_once() tests leave the background thread idle and drive the inner loop
+// directly through Worker_hash_test_access. The rotation test pauses the old
+// and replacement kernels in the stub to inspect their session boundary.
 
+#include "LLC/types/bignum.h"
 #include "gpu/worker_hash.hpp"
 #include "config/config.hpp"
 #include "config/worker_config.hpp"
@@ -72,6 +74,13 @@ struct Worker_hash_test_access
     {
         return w.m_keccak_mismatch_count.load(std::memory_order_relaxed);
     }
+
+    static std::uint32_t mismatch_total(const Worker_hash& w)
+    {
+        return w.m_keccak_mismatch_total.load(std::memory_order_relaxed);
+    }
+
+    static constexpr auto mismatch_fault_threshold = Worker_hash::kKeccakMismatchFaultThreshold;
 
     // Reset the consecutive mismatch counter (simulates a new session).
     static void reset_mismatch_count(Worker_hash& w)
@@ -392,6 +401,111 @@ void test_positive_winner_dispatch_and_stats()
           "update_statistics publishes credited winner hashes through base Collector");
 }
 
+void test_work_rotation_during_kernel(bool stale_mismatch)
+{
+    using TA = nexusminer::gpu::Worker_hash_test_access;
+    using namespace nexusminer::gpu;
+    install_null_logger();
+    stub_sk1024_reset();
+    stub_sk1024_pause_first_hashes(2);
+    stub_sk1024_win_on_call = 0;
+    stub_sk1024_keccak_mismatch = stale_mismatch;
+
+    auto io = std::make_shared<asio::io_context>();
+    auto cfg = make_gpu_config();
+    auto worker = std::make_shared<Worker_hash>(io, cfg);
+    constexpr std::uint32_t block_nbits = 0x7b032ed8;
+    constexpr std::uint32_t pool_nbits = 0x7b042ed8;
+    LLC::CBigNum target;
+    target.SetCompact(pool_nbits);
+    const auto pool_target = target.getuint1024();
+    target.SetCompact(block_nbits);
+    const auto block_target = target.getuint1024();
+
+    ::LLP::CBlock block;
+    block.nChannel = 2;
+    block.nBits = block_nbits;
+    block.nHeight = 42;
+    int callbacks = 0;
+    auto callback = [&](std::uint32_t, std::unique_ptr<nexusminer::Block_data>) {
+        ++callbacks;
+    };
+    worker->set_block(block, pool_nbits, callback);
+    const bool paused = stub_sk1024_wait_for_paused_hash(0);
+    check(paused, "first kernel reaches the controlled pause");
+    if (paused)
+    {
+        const auto first_uploads = stub_sk1024_uploads();
+        check(first_uploads.block_count == 1 && first_uploads.target_count == 1 &&
+                  first_uploads.target == pool_target,
+              "first kernel starts with its block and pool target uploaded");
+
+        block.nHeight = 43;
+        worker->set_block(std::make_shared<nexusminer::WorkPackage>(block, 0), callback);
+        const auto during_uploads = stub_sk1024_uploads();
+        check(during_uploads.block_count == 1 && during_uploads.target_count == 1 &&
+                  during_uploads.target == pool_target,
+              "neither constant changes while the old kernel is paused");
+
+        // A single stale mismatch must not trip the replacement's fault threshold.
+        const auto consecutive = stale_mismatch ? TA::mismatch_fault_threshold - 1 : 0;
+        TA::set_mismatch_count(*worker, consecutive);
+        stub_sk1024_release_hash(0);
+        const bool replacement_paused = stub_sk1024_wait_for_paused_hash(1);
+        check(replacement_paused, "replacement kernel reaches the controlled pause");
+        if (replacement_paused)
+        {
+            const auto replacement_uploads = stub_sk1024_uploads();
+            check(replacement_uploads.block_count == 2 && replacement_uploads.target_count == 2 &&
+                      replacement_uploads.target == block_target,
+                  "replacement uploads its block and uses the block target after a zero pool target");
+            check(TA::drain_hashes(*worker) == 0, "old kernel hashes are not credited to replacement work");
+            check(TA::mismatch_count(*worker) == consecutive && TA::mismatch_total(*worker) == 0,
+                  "old kernel mismatches do not change consecutive or lifetime counters");
+            check(TA::is_running(*worker), "old kernel cannot mark replacement work offline");
+        }
+    }
+    stub_sk1024_release_hash(1);
+    worker.reset();
+    io->run();
+    check(callbacks == 0, "old kernel winner is not dispatched for replacement work");
+}
+
+void test_device_array_limit()
+{
+    install_null_logger();
+    nexusminer::gpu::stub_cuda_set_device_count(9);
+    auto cfg = make_gpu_config();
+    std::get<nexusminer::config::Worker_config_gpu>(cfg.m_worker_mode).m_device = 8;
+    bool rejected = false;
+    try {
+        auto worker = std::make_shared<nexusminer::gpu::Worker_hash>(
+            std::make_shared<asio::io_context>(), cfg);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    nexusminer::gpu::stub_cuda_set_device_count(1);
+    check(rejected, "device indices beyond backend array capacity are rejected");
+}
+
+void test_duplicate_device_rejected()
+{
+    install_null_logger();
+    auto cfg = make_gpu_config();
+    auto io = std::make_shared<asio::io_context>();
+    auto worker = std::make_shared<nexusminer::gpu::Worker_hash>(io, cfg);
+    bool rejected = false;
+    try {
+        auto duplicate = std::make_shared<nexusminer::gpu::Worker_hash>(io, cfg);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    check(rejected, "multiple hash workers cannot own the same CUDA device");
+    worker.reset();
+    auto replacement = std::make_shared<nexusminer::gpu::Worker_hash>(io, cfg);
+    check(replacement != nullptr, "device can be reused after its worker shuts down");
+}
+
 // ---- main -------------------------------------------------------------
 
 int main()
@@ -401,6 +515,10 @@ int main()
     test_linear_hashes_accumulation();
     test_keccak_three_consecutive_trips_offline();
     test_positive_winner_dispatch_and_stats();
+    test_work_rotation_during_kernel(false);
+    test_work_rotation_during_kernel(true);
+    test_device_array_limit();
+    test_duplicate_device_rejected();
 
     if (g_failures != 0)
     {

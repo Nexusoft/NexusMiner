@@ -6,7 +6,9 @@
 #include "block.hpp"
 #include "hash/nexus_hash_utils.hpp"
 #include "mining/mining_constants.hpp"
+#include "LLC/types/bignum.h"
 #include <asio.hpp>
+#include <cstring>
 #include <optional>
 #include <sstream>
 #include <iomanip>
@@ -109,6 +111,7 @@ void Worker_hash::set_block(LLP::CBlock block, std::uint32_t nbits, Worker::Bloc
 			}
 			m_pool_nbits = 0;
 		}
+		update_target();
 
 		std::vector<unsigned char> headerB = m_block.GetHeaderBytes();
 
@@ -124,6 +127,7 @@ void Worker_hash::set_block(LLP::CBlock block, std::uint32_t nbits, Worker::Bloc
 
 		//calculate midstate
 		m_skein.setMessage(headerB);
+		m_skein.setNonce(m_starting_nonce);
 
 		// Log midstate calculation for debugging
 		log_midstate_calculation();
@@ -184,6 +188,7 @@ void Worker_hash::set_block(std::shared_ptr<WorkPackage> work_package, Worker::B
 			}
 			m_pool_nbits = 0;
 		}
+		update_target();
 
 		// Use precomputed header bytes from WorkPackage (optimization!)
 		const std::vector<unsigned char>& headerB = work_package->get_header_bytes();
@@ -200,6 +205,7 @@ void Worker_hash::set_block(std::shared_ptr<WorkPackage> work_package, Worker::B
 
 		//calculate midstate using precomputed header bytes
 		m_skein.setMessage(headerB);
+		m_skein.setNonce(m_starting_nonce);
 
 		// Log midstate calculation for debugging
 		log_midstate_calculation();
@@ -395,12 +401,14 @@ void Worker_hash::mine_loop(uint32_t thread_id, uint32_t total_threads)
 		// NexusSkein has a deleted copy assignment (const member), so we use
 		// std::optional to copy-construct inside the lock, then reference it outside.
 		std::optional<NexusSkein> local_skein_opt;
+		std::uint64_t target_high;
 		{
 			std::unique_lock<std::mutex> lck(m_mtx);
 			if (m_new_work || m_template_consumed)
 				break;
 			local_skein_opt.emplace(m_skein);  // copy-construct: nonce + midstate
-			m_skein.setNonce(m_skein.getNonce() + total_threads);  // advance shared nonce
+			target_high = m_target_high;
+			m_skein.setNonce(m_skein.getNonce() + 1);  // advance shared nonce
 		}
 		NexusSkein& local_skein = *local_skein_opt;
 
@@ -448,7 +456,7 @@ void Worker_hash::mine_loop(uint32_t thread_id, uint32_t total_threads)
 				
 				// Cross-validate periodically (every 100000 hashes) to minimize performance impact
 				// Also validate when we find a candidate nonce
-				bool should_cross_validate = (thread_hash_count % 100000 == 0) || ((keccakHash & leading_zero_mask()) == 0);
+				bool should_cross_validate = (thread_hash_count % 100000 == 0) || keccakHash <= target_high;
 				
 				if (should_cross_validate && !cross_validate_hashes(skeinHash, keccakHash))
 				{
@@ -464,40 +472,10 @@ void Worker_hash::mine_loop(uint32_t thread_id, uint32_t total_threads)
 				
 				nonce = local_skein.getNonce();
 				
-				// Check the result for leading zeros
-				if ((keccakHash & leading_zero_mask()) == 0)
+				if (keccakHash <= target_high)
 				{
 					m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "Thread {} found a nonce candidate {}"), thread_id, nonce);
-					// Verify the difficulty — requires shared state; take lock briefly
-					std::unique_lock<std::mutex> lck(m_mtx);
-					m_skein.setNonce(nonce);  // restore candidate nonce for difficulty_check()
-					if (difficulty_check())
-					{
-						++m_met_difficulty_count;
-						// Update the block with the nonce and call the callback function
-						m_block.nNonce = nonce;
-						if (m_found_nonce_callback)
-						{
-							m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "💎 Block found! Posting to main io_context..."));
-							::asio::post(*m_io_context, [self = shared_from_this()]()
-							{
-								self->m_found_nonce_callback(self->m_config.m_internal_id, 
-									std::make_unique<Block_data>(self->m_block));
-							});
-							// Option D: stop grinding this template — the next
-							// loop iteration's check at the top of mine_loop
-							// will observe m_template_consumed and break out,
-							// dropping the worker into m_cv.wait until the
-							// next set_block.  We still hold m_mtx here so
-							// the flag is published under the same lock that
-							// the loop's predicate check takes.
-							m_template_consumed = true;
-						}
-						else
-						{
-							m_logger->debug(spdlog::fmt_lib::runtime(m_log_leader + "Miner callback function not set."));
-						}
-					}
+					handle_candidate(local_skein);
 				}
 				
 				++thread_hash_count;
@@ -560,7 +538,28 @@ void Worker_hash::update_statistics(stats::Collector& stats_collector)
 }
 
 
-bool Worker_hash::difficulty_check()
+void Worker_hash::handle_candidate(NexusSkein& skein)
+{
+	std::scoped_lock<std::mutex> lock(m_mtx);
+	if (m_stop || m_new_work || m_template_consumed || m_shutdown || !difficulty_check(skein))
+		return;
+
+	++m_met_difficulty_count;
+	if (!m_found_nonce_callback)
+		return;
+
+	m_block.nNonce = skein.getNonce();
+	m_template_consumed = true;
+	auto block = m_block;
+	auto callback = m_found_nonce_callback;
+	::asio::post(*m_io_context,
+		[callback = std::move(callback), block = std::move(block),
+		 id = m_config.m_internal_id]() mutable {
+			callback(id, std::make_unique<Block_data>(block));
+		});
+}
+
+bool Worker_hash::difficulty_check(NexusSkein& skein)
 {
 	//perform additional difficulty filtering prior to submitting the nonce 
 	
@@ -573,14 +572,9 @@ bool Worker_hash::difficulty_check()
 			m_pool_nbits, m_block.nBits);
 	}
 
-	//leading zeros in bits required of the hash for it to pass the current difficulty.
-	int leadingZerosRequired;
-	uint64_t difficultyTest64;
-	decodeBits(nbits_to_use, leadingZerosRequired, difficultyTest64);
-	
 	// Recalculate and validate hash outputs
-	m_skein.calculateHash();
-	NexusSkein::stateType skeinHash = m_skein.getHash();
+	skein.calculateHash();
+	NexusSkein::stateType skeinHash = skein.getHash();
 	
 	// Validate Skein output in difficulty check
 	if (!validate_skein_output(skeinHash))
@@ -602,8 +596,8 @@ bool Worker_hash::difficulty_check()
 	}
 	
 	int hashActualLeadingZeros = 63 - findMSB(keccakHash);
-	m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "Difficulty check: Leading Zeros Found/Required {}/{}, nBits: 0x{:08x}"), 
-		hashActualLeadingZeros, leadingZerosRequired, nbits_to_use);
+	m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "Difficulty check: Leading Zeros Found {}, nBits: 0x{:08x}"),
+		hashActualLeadingZeros, nbits_to_use);
 	
 	if (hashActualLeadingZeros > m_best_leading_zeros)
 	{
@@ -611,28 +605,36 @@ bool Worker_hash::difficulty_check()
 		m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "New best leading zeros: {}"), m_best_leading_zeros);
 	}
 	
-	//check the hash result is less than the difficulty.  We truncate to just use the upper 64 bits for easier calculation.
-	if (keccakHash <= difficultyTest64)
+	if (meets_target(keccak.getHashResult(), m_target))
 	{
-		m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "Nonce passes difficulty check (hash: 0x{:016x} <= difficulty: 0x{:016x})"), 
-			keccakHash, difficultyTest64);
+		m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "Nonce passes full difficulty check"));
 		
 		// Log detailed payload information for successful nonce
-		log_skein_state(skeinHash, m_skein.getNonce());
+		log_skein_state(skeinHash, skein.getNonce());
 		
 		return true;
 	}
 	else
 	{
-		m_logger->debug(spdlog::fmt_lib::runtime(m_log_leader + "Nonce fails difficulty check (hash: 0x{:016x} > difficulty: 0x{:016x})"), 
-			keccakHash, difficultyTest64);
+		m_logger->debug(spdlog::fmt_lib::runtime(m_log_leader + "Nonce fails full difficulty check"));
 		return false;
 	}
 }
 
-uint64_t Worker_hash::leading_zero_mask()
+void Worker_hash::update_target()
 {
-	return ((1ull << leading_zeros_required) - 1) << (64 - leading_zeros_required);
+	LLC::CBigNum target;
+	target.SetCompact(m_pool_nbits != 0 ? m_pool_nbits : m_block.nBits);
+	m_target = target.getuint1024();
+	std::memcpy(&m_target_high, m_target.begin() + 120, sizeof(m_target_high));
+}
+
+bool Worker_hash::meets_target(const NexusKeccak::k_1024& hash, const uint1024_t& target)
+{
+	uint1024_t proof;
+	for (std::size_t i = 0; i < hash.size(); ++i)
+		std::memcpy(proof.begin() + i * sizeof(std::uint64_t), &hash[i], sizeof(std::uint64_t));
+	return proof.operator<=(target);
 }
 
 void Worker_hash::reset_statistics()

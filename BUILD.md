@@ -52,6 +52,9 @@ The following CMake options control which features are built:
 | `WITH_GPU_AMD` | OFF | AMD GPU mining (requires HIP + ROCm) |
 | `NEXUSMINER_STATIC_OPENSSL` | ON (OFF on macOS) | Link OpenSSL statically |
 
+Explicitly requested CUDA or Prime support requires its build dependencies;
+configuration fails rather than producing a binary without that support.
+
 ### Building GPU support without a GPU
 
 A Linux build machine does not need a GPU or a loaded NVIDIA/AMD GPU driver
@@ -74,6 +77,12 @@ compatible driver and runtime libraries, and test the intended mining channel
 against a node or pool. Toolkit/driver compatibility and the recipient's GPU
 architecture also matter. The `gpu-host-stubs` preset does not build real
 GPU kernels and is not a GPU-mining release.
+
+CUDA Hash supports one worker per device, with device indices 0 through 7.
+Duplicate Hash workers on one device are rejected because the backend shares
+device buffers and constants. The host-stub Hash integration test verifies
+that rotating work does not overwrite constants during an active kernel or
+credit stale results to replacement work.
 
 ## Build Commands
 

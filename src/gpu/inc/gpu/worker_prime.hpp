@@ -6,6 +6,7 @@
 #include <atomic>
 #include <mutex>
 #include <condition_variable>
+#include <vector>
 #include "worker.hpp"
 #include "hash/nexus_skein.hpp"
 #include "hash/nexus_keccak.hpp"
@@ -44,7 +45,11 @@ public:
 
 private:
 
+    friend struct Worker_prime_test_access;
+
     void run();
+    bool dispatch_candidate(const Block_data& block, std::vector<std::uint8_t> offsets,
+                            const Worker::Block_found_handler& callback);
     double getDifficulty(const uint1k& p);
     double getNetworkDifficulty();
     bool difficulty_check(const uint1k& p);

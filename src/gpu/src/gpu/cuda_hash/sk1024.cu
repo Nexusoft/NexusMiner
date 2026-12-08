@@ -3,6 +3,7 @@
 #include <device_launch_parameters.h>
 
 
+#include "sk1024.h"
 #include "util.h"
 #include "constants.h"
 #include "hash_helper.cuh"
@@ -590,7 +591,7 @@ __host__ void cuda_sk1024_set_Target(const void* ptarget)
 }
 
 
-__host__ void cuda_sk1024_setBlock(void* pdata, uint32_t nHeight)
+__host__ void cuda_sk1024_setBlock(void* pdata)
 {
 	uint2 hv[17];
 	uint64_t t[3];

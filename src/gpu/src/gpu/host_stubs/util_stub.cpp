@@ -15,6 +15,11 @@
 #include <cstdint>
 #include <string>
 
+namespace nexusminer::gpu {
+static std::uint32_t s_device_count = 1;
+void stub_cuda_set_device_count(std::uint32_t count) { s_device_count = count; }
+}
+
 extern "C" void cuda_runtime_version(int& major, int& minor)
 {
     major = 12;
@@ -40,7 +45,7 @@ extern "C" uint32_t cuda_device_threads(uint32_t /*index*/)
 
 extern "C" uint32_t cuda_num_devices()
 {
-    return 1u;  // exactly one stub device
+    return nexusminer::gpu::s_device_count;
 }
 
 extern "C" std::string cuda_devicename(uint32_t /*index*/)

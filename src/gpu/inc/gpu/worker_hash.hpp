@@ -23,6 +23,7 @@ namespace gpu
 // when WITH_GPU_HOST_STUBS=ON (in src/gpu/test/worker_hash_integration_test.cpp).
 // The friend declaration is unconditional so the header compiles in all modes.
 struct Worker_hash_test_access;
+class Hash_device_lease;
 
 class Worker_hash : public Worker, public std::enable_shared_from_this<Worker_hash>
 {
@@ -63,6 +64,7 @@ private:
                    std::uint32_t local_device_id);
 
     std::shared_ptr<asio::io_context> m_io_context;
+    std::unique_ptr<Hash_device_lease> m_device_lease;
     std::shared_ptr<spdlog::logger> m_logger;
     Worker_config& m_config;
     Worker::Block_found_handler m_found_nonce_callback;

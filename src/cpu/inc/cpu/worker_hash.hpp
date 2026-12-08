@@ -47,8 +47,10 @@ private:
 
     void run();
     void mine_loop(uint32_t thread_id, uint32_t total_threads);
-    bool difficulty_check();
-    std::uint64_t leading_zero_mask();  
+    void handle_candidate(NexusSkein& skein);
+    bool difficulty_check(NexusSkein& skein);
+    void update_target();
+    static bool meets_target(const NexusKeccak::k_1024& hash, const uint1024_t& target);
     
     // Validation and debugging methods
     bool validate_skein_output(const NexusSkein::stateType& skeinHash) const;
@@ -58,9 +60,6 @@ private:
     void log_hash_mismatch(const NexusSkein::stateType& skeinHash, uint64_t keccakHash, uint64_t nonce) const;
     void log_midstate_calculation();
  
-
-    //Poor man's difficulty.  Report any nonces with at least this many leading zeros. Let the software perform additional filtering. 
-    static constexpr int leading_zeros_required = 20;    //set lower to find more nonce candidates
 
     std::shared_ptr<asio::io_context> m_io_context;
     std::shared_ptr<spdlog::logger> m_logger;
@@ -94,6 +93,8 @@ private:
     int m_met_difficulty_count;
 
     std::uint32_t m_pool_nbits;
+    uint1024_t m_target;
+    std::uint64_t m_target_high = 0;
 
 };
 }

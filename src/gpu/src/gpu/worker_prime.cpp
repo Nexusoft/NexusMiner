@@ -204,11 +204,14 @@ void Worker_prime::run()
 		Block_data local_block;
 		uint1k local_base_hash;
 		uint64_t local_nonce;
+		Worker::Block_found_handler local_callback;
+		double required_difficulty;
 		{
 			std::scoped_lock<std::mutex> lck(m_mtx);
 			local_block = m_block;
 			local_base_hash = m_base_hash;
 			local_nonce = m_nonce;
+			local_callback = m_found_nonce_callback;
 
 			// Stone — per-session target Cunningham chain length T.  Mirrors
 			// the CPU PrimeMiningEngine derivation (prime_mining_engine.cpp:
@@ -220,6 +223,7 @@ void Worker_prime::run()
 			// Cuda_sieve::m_min_chain_length=9 — silently dropping length-7/8
 			// winners at pool difficulty < 9.
 			const std::uint32_t nbits_for_target = effective_nbits_locked();
+			required_difficulty = static_cast<double>(nbits_for_target) / 10000000.0;
 			int target_length = nexusminer::mining::derive_target_length(nbits_for_target);
 			const int previous_target_length = m_segmented_sieve->get_target_length();
 			if (previous_target_length != target_length)
@@ -321,10 +325,10 @@ void Worker_prime::run()
 		if (m_stop) break;
 		//check for winners
 		m_segmented_sieve->get_long_chains();
-		const double required_difficulty = getNetworkDifficulty();
 		//check difficulty of any chains that passed through the filter
 		for (auto x : m_segmented_sieve->m_long_chain_starts)
 		{
+			if (m_stop) break;
 			local_block.nNonce = local_nonce + x;
 			uint1k chain_start = local_base_hash + local_block.nNonce;
 			uint1024_t hashPrime = boost_uint1024_t_to_uint1024_t(chain_start);
@@ -356,32 +360,8 @@ void Worker_prime::run()
 				m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "✓ FOUND VALID PRIME BLOCK! Difficulty: {:.6f} (required: {:.6f}), offsets: {}"),
 					actual_difficulty, required_difficulty, offsets.size());
 
-				//we found a valid chain.  submit it.
-				if (m_found_nonce_callback)
-				{
-					m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "💎 Block found! Posting to main io_context..."));
-					auto captured_offsets = std::move(offsets);
-					auto block_copy = local_block;
-					::asio::post(*m_io_context, [self = shared_from_this(), block_copy, captured_offsets = std::move(captured_offsets)]()
-					{
-						auto bd = std::make_unique<Block_data>(block_copy);
-						bd->vOffsets = captured_offsets;
-						self->m_found_nonce_callback(self->m_config.m_internal_id,
-							std::move(bd));
-					});
-					// Option D: stop grinding this template.  Do not set the
-					// flag when the callback is null — that matches CPU prime
-					// and avoids idling a worker that never submitted.
-					{
-						std::scoped_lock<std::mutex> lck(m_mtx);
-						if (!m_new_work)
-							m_template_consumed = true;
-					}
-				}
-				else
-				{
-					m_logger->debug(spdlog::fmt_lib::runtime(m_log_leader + "Miner callback function not set."));
-				}
+				if (dispatch_candidate(local_block, std::move(offsets), local_callback))
+					break;
 			}
 		}
 		m_segmented_sieve->gpu_get_stats();
@@ -426,6 +406,30 @@ void Worker_prime::run()
 
 		m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "Mining stopped, waiting for new work..."));
 	}  // End of persistent thread loop
+}
+
+bool Worker_prime::dispatch_candidate(const Block_data& block, std::vector<std::uint8_t> offsets,
+                                     const Worker::Block_found_handler& callback)
+{
+	if (!callback)
+		return false;
+
+	{
+		std::scoped_lock<std::mutex> lock(m_mtx);
+		if (m_stop || m_new_work || m_template_consumed || m_shutdown)
+			return false;
+		m_template_consumed = true;
+	}
+
+	m_logger->info(spdlog::fmt_lib::runtime(m_log_leader + "💎 Block found! Posting to main io_context..."));
+	::asio::post(*m_io_context,
+		[callback, internal_id = m_config.m_internal_id, block, offsets = std::move(offsets)]() mutable
+		{
+			auto bd = std::make_unique<Block_data>(block);
+			bd->vOffsets = std::move(offsets);
+			callback(internal_id, std::move(bd));
+		});
+	return true;
 }
 
 double Worker_prime::getDifficulty(const uint1k& p)
