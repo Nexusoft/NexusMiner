@@ -11,12 +11,39 @@
 #include "LLC/types/bignum.h"
 #include "TAO/Ledger/difficulty.h"
 #include <cstddef>
+#include <set>
 #include <stdexcept>
 
 namespace nexusminer
 {
 namespace gpu
 {
+
+namespace {
+std::mutex device_lease_mutex;
+std::set<std::uint32_t> leased_devices;
+}
+
+class Hash_device_lease
+{
+public:
+    explicit Hash_device_lease(std::uint32_t device) : m_device(device)
+    {
+        std::lock_guard lock(device_lease_mutex);
+        if (!leased_devices.insert(device).second)
+            throw std::runtime_error("CUDA hash device " + std::to_string(device) +
+                                     " already has a worker");
+    }
+
+    ~Hash_device_lease()
+    {
+        std::lock_guard lock(device_lease_mutex);
+        leased_devices.erase(m_device);
+    }
+
+private:
+    std::uint32_t m_device;
+};
 
 // PR #681 follow-up §5: the cuda_sk1024_hash kernel reads the start nonce as
 // `((uint64_t*)TheData)[26]` (sk1024.cu:776, 822) where TheData is the byte
@@ -77,6 +104,7 @@ Worker_hash::Worker_hash(std::shared_ptr<asio::io_context> io_context, Worker_co
 , m_best_leading_zeros{0}
 , m_met_difficulty_count{0}
 {
+    m_device_lease = std::make_unique<Hash_device_lease>(device_id());
     if (!bind_device_context("worker initialization"))
     {
         throw std::runtime_error("GPU hash worker initialization failed");

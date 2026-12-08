@@ -457,6 +457,24 @@ void test_device_array_limit()
     check(rejected, "device indices beyond backend array capacity are rejected");
 }
 
+void test_duplicate_device_rejected()
+{
+    install_null_logger();
+    auto cfg = make_gpu_config();
+    auto io = std::make_shared<asio::io_context>();
+    auto worker = std::make_shared<nexusminer::gpu::Worker_hash>(io, cfg);
+    bool rejected = false;
+    try {
+        auto duplicate = std::make_shared<nexusminer::gpu::Worker_hash>(io, cfg);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    check(rejected, "multiple hash workers cannot own the same CUDA device");
+    worker.reset();
+    auto replacement = std::make_shared<nexusminer::gpu::Worker_hash>(io, cfg);
+    check(replacement != nullptr, "device can be reused after its worker shuts down");
+}
+
 // ---- main -------------------------------------------------------------
 
 int main()
@@ -468,6 +486,7 @@ int main()
     test_positive_winner_dispatch_and_stats();
     test_work_rotation_during_kernel();
     test_device_array_limit();
+    test_duplicate_device_rejected();
 
     if (g_failures != 0)
     {
