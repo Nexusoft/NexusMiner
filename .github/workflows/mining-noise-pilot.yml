@@ -47,8 +47,15 @@ jobs:
         run: |
           mkdir artifacts
           tar -czf artifacts/nexus-node-noise-linux-x86_64.tar.gz -C core nexus LICENSE
+          mkdir -p build/noise/pilot-package/third-party-licenses
+          cp build/noise/NexusMiner COPYING build/noise/pilot-package/
+          cp build/noise/_deps/spdlog-src/LICENSE build/noise/pilot-package/third-party-licenses/spdlog.txt
+          cp build/noise/_deps/nlohmann_json-src/LICENSE.MIT build/noise/pilot-package/third-party-licenses/nlohmann-json.txt
+          cp build/noise/_deps/asio-src/asio/COPYING build/noise/pilot-package/third-party-licenses/asio.txt
+          cp build/noise/_deps/asio-src/asio/LICENSE_1_0.txt build/noise/pilot-package/third-party-licenses/boost.txt
+          cp build/noise/_deps/primesieve-src/COPYING build/noise/pilot-package/third-party-licenses/primesieve.txt
           tar -czf artifacts/NexusMiner-cpu-prime-noise-linux-x86_64.tar.gz \
-            -C "$PWD/build/noise" NexusMiner -C "$PWD" COPYING
+            -C build/noise/pilot-package NexusMiner COPYING third-party-licenses
           {
             printf 'Node source: https://github.com/NamecoinGithub/LLL-TAO/tree/%s\n' "$(git -C core rev-parse HEAD)"
             printf 'Miner source: https://github.com/NamecoinGithub/NexusMiner/tree/%s\n' "$(git rev-parse HEAD)"
