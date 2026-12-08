@@ -127,6 +127,12 @@ struct Worker_hash_test_access
     {
         w.m_stop.store(false, std::memory_order_relaxed);
     }
+
+    static std::uint32_t pool_nbits(Worker_hash& w)
+    {
+        std::scoped_lock lock(w.m_mtx);
+        return w.m_pool_nbits;
+    }
 };
 
 }  // namespace nexusminer::gpu
@@ -394,6 +400,63 @@ void test_positive_winner_dispatch_and_stats()
           "update_statistics publishes credited winner hashes through base Collector");
 }
 
+void test_work_rotation_during_kernel()
+{
+    using TA = nexusminer::gpu::Worker_hash_test_access;
+    using namespace nexusminer::gpu;
+    install_null_logger();
+    stub_sk1024_reset();
+    stub_sk1024_pause_first_hash();
+    stub_sk1024_win_on_call = 0;
+
+    auto io = std::make_shared<asio::io_context>();
+    auto cfg = make_gpu_config();
+    auto worker = std::make_shared<Worker_hash>(io, cfg);
+    ::LLP::CBlock block;
+    block.nChannel = 2;
+    block.nBits = 0x7b032ed8;
+    block.nHeight = 42;
+    int callbacks = 0;
+    auto callback = [&](std::uint32_t, std::unique_ptr<nexusminer::Block_data>) {
+        ++callbacks;
+    };
+    worker->set_block(block, 0x7b042ed8, callback);
+    const bool paused = stub_sk1024_wait_for_paused_hash();
+    check(paused, "first kernel reaches the controlled pause");
+    if (paused)
+    {
+        block.nHeight = 43;
+        worker->set_block(std::make_shared<nexusminer::WorkPackage>(block, 0), callback);
+        check(TA::pool_nbits(*worker) == 0, "zero pool target clears previous target");
+        check(stub_sk1024_block_count() == 1,
+              "replacement does not update device constants during the old kernel");
+    }
+    stub_sk1024_release_hash();
+    if (paused)
+        check(stub_sk1024_wait_for_block_count(2),
+              "replacement constants are installed after the old kernel returns");
+    worker.reset();
+    io->run();
+    check(callbacks == 0, "old kernel winner is not dispatched for replacement work");
+}
+
+void test_device_array_limit()
+{
+    install_null_logger();
+    nexusminer::gpu::stub_cuda_set_device_count(9);
+    auto cfg = make_gpu_config();
+    std::get<nexusminer::config::Worker_config_gpu>(cfg.m_worker_mode).m_device = 8;
+    bool rejected = false;
+    try {
+        auto worker = std::make_shared<nexusminer::gpu::Worker_hash>(
+            std::make_shared<asio::io_context>(), cfg);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    nexusminer::gpu::stub_cuda_set_device_count(1);
+    check(rejected, "device indices beyond backend array capacity are rejected");
+}
+
 // ---- main -------------------------------------------------------------
 
 int main()
@@ -403,6 +466,8 @@ int main()
     test_linear_hashes_accumulation();
     test_keccak_three_consecutive_trips_offline();
     test_positive_winner_dispatch_and_stats();
+    test_work_rotation_during_kernel();
+    test_device_array_limit();
 
     if (g_failures != 0)
     {

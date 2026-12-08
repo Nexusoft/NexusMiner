@@ -54,6 +54,13 @@ bool Worker_hash::bind_device_context(const char* phase)
         return false;
     }
 
+    if (gpu_device >= GPU_MAX)
+    {
+        m_logger->error("{}CUDA device {} exceeds the hash backend's {}-device limit",
+            m_log_leader, gpu_device, GPU_MAX);
+        return false;
+    }
+
     cuda_init(gpu_device);
     return true;
 }
@@ -137,11 +144,7 @@ void Worker_hash::set_block(::LLP::CBlock block, std::uint32_t nbits, Worker::Bl
         std::lock_guard<std::mutex> lock(m_mtx);
         m_found_nonce_callback = result;
         m_block = Block_data{block};
-        if (nbits != 0)
-        {
-            // take nbits provided by pool
-            m_pool_nbits = nbits;
-        }
+        m_pool_nbits = nbits;
 
         // Stone — bug #7 fix: per-worker nonce sharding.  Mirrors CPU
         // worker_hash.cpp:88 and GPU worker_prime.cpp:144.  Without this,
@@ -149,14 +152,6 @@ void Worker_hash::set_block(::LLP::CBlock block, std::uint32_t nbits, Worker::Bl
         // same nonce space.
         m_starting_nonce = static_cast<std::uint64_t>(m_config.m_internal_id) << 48;
         m_block.nNonce = m_starting_nonce;
-
-        // Set the block for this device
-        if (!bind_device_context("set_block"))
-        {
-            m_running = false;
-            return;
-        }
-        cuda_sk1024_setBlock(&m_block.nVersion, m_block.nHeight);
 
         /* Get the target difficulty. */
         auto const nbits_cuda = m_pool_nbits != 0 ? m_pool_nbits : m_block.nBits;
@@ -172,9 +167,6 @@ void Worker_hash::set_block(::LLP::CBlock block, std::uint32_t nbits, Worker::Bl
         LLC::CBigNum target;
         target.SetCompact(nbits_cuda);
         m_target = target.getuint1024();
-
-        // Set the target hash on this device for the difficulty.
-        cuda_sk1024_set_Target((uint64_t*)m_target.begin());
 
         // Signal new work is available.
         // m_stop = true interrupts the current while(!m_stop) loop iteration immediately,
@@ -208,23 +200,11 @@ void Worker_hash::set_block(std::shared_ptr<WorkPackage> work_package, Worker::B
         m_block = Block_data{block};
 
         std::uint32_t nbits = work_package->get_nbits();
-        if (nbits != 0)
-        {
-            // take nbits provided by pool
-            m_pool_nbits = nbits;
-        }
+        m_pool_nbits = nbits;
 
         // Stone — bug #7 fix (see set_block(CBlock,...) above for rationale).
         m_starting_nonce = static_cast<std::uint64_t>(m_config.m_internal_id) << 48;
         m_block.nNonce = m_starting_nonce;
-
-        // Set the block for this device
-        if (!bind_device_context("set_block"))
-        {
-            m_running = false;
-            return;
-        }
-        cuda_sk1024_setBlock(&m_block.nVersion, m_block.nHeight);
 
         /* Get the target difficulty. */
         auto const nbits_cuda = m_pool_nbits != 0 ? m_pool_nbits : m_block.nBits;
@@ -240,9 +220,6 @@ void Worker_hash::set_block(std::shared_ptr<WorkPackage> work_package, Worker::B
         LLC::CBigNum target;
         target.SetCompact(nbits_cuda);
         m_target = target.getuint1024();
-
-        // Set the target hash on this device for the difficulty.
-        cuda_sk1024_set_Target((uint64_t*)m_target.begin());
 
         // Signal new work is available.
         m_hashes.store(0, std::memory_order_relaxed);
@@ -334,6 +311,11 @@ void Worker_hash::run()
             local_device_id = device_id();
         }
 
+        // Only the mining thread updates device constants, after the previous
+        // kernel has returned and using the same snapshot as the next kernel.
+        cuda_sk1024_setBlock(&local_block.nVersion, local_block.nHeight);
+        cuda_sk1024_set_Target(local_target.begin());
+
         while (!m_stop)
         {
             // Check for new work at the top of the loop
@@ -400,6 +382,10 @@ bool Worker_hash::step_once(Block_data& local_block,
         local_block.nHeight,
         &keccak_mismatch_delta);
 
+    std::unique_lock<std::mutex> lock(m_mtx);
+    if (m_new_work || m_stop || m_shutdown)
+        return true;
+
     m_hashes.fetch_add(hashes, std::memory_order_relaxed);
 
     // Stone — bug #8 fix: handle keccak mismatches.  These represent
@@ -452,17 +438,11 @@ bool Worker_hash::step_once(Block_data& local_block,
         // local_block.nNonce already holds the winning nonce because
         // cuda_sk1024_hash sets `TheNonce = foundNonce` (sk1024.cu:796)
         // and TheNonce now aliases local_block.nNonce.
-        {
-            std::scoped_lock<std::mutex> lck(m_mtx);
-            // Submit the block that was hashed.  Copying m_block here races
-            // set_block(): the callback would post a new template with the
-            // old nonce.  Only publish the winning nonce into the live
-            // template when that template has not already been replaced.
-            if (!m_new_work)
-                m_block.nNonce = local_block.nNonce;
-            found_block = local_block;
-            found_nonce_callback = m_found_nonce_callback;
-        }
+        m_block.nNonce = local_block.nNonce;
+        found_block = local_block;
+        found_nonce_callback = m_found_nonce_callback;
+        m_stop = true;
+        lock.unlock();
         // Calculate the number of leading zero-bits (use the local
         // snapshot — local_block already has the correct nVersion etc).
         uint1024_t hash_proof = LLC::SK1024(BEGIN(local_block.nVersion), END(local_block.nNonce));
@@ -491,7 +471,6 @@ bool Worker_hash::step_once(Block_data& local_block,
             m_logger->debug(spdlog::fmt_lib::runtime(m_log_leader + "Miner callback function not set."));
         }
 
-        m_stop = true;
         return true;  // caller should break
     }
 

@@ -23,6 +23,13 @@ void stub_sk1024_reset();
 // Returns the number of cuda_sk1024_hash calls made since the last reset.
 int stub_sk1024_call_count();
 
+void stub_sk1024_pause_first_hash();
+bool stub_sk1024_wait_for_paused_hash();
+bool stub_sk1024_wait_for_block_count(int count);
+int stub_sk1024_block_count();
+void stub_sk1024_release_hash();
+void stub_cuda_set_device_count(std::uint32_t count);
+
 }  // namespace gpu
 }  // namespace nexusminer
 
