@@ -11,6 +11,7 @@
 #include "block.hpp"
 #include "LLC/types/uint1024.h"
 #include "spdlog/spdlog.h"
+#include <asio/steady_timer.hpp>
 
 #include <memory>
 #include <string>
@@ -18,6 +19,8 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <optional>
+#include <string_view>
 
 namespace asio { class io_context; }
 
@@ -168,9 +171,11 @@ public:
      * @param node_endpoint Endpoint selected from config (legacy or stateless)
      * @param callback Invoked only after the session is fully authenticated and
      *        ready for session-bound mining flow
+     * @param noise_peer_name Configured identity of the selected Noise peer, before DNS resolution
      * @return True if connection initiation succeeded
      */
-    bool connect(const network::Endpoint& node_endpoint, Connection_callback callback);
+    bool connect(const network::Endpoint& node_endpoint, Connection_callback callback,
+                 std::string_view noise_peer_name = {});
 
     /**
      * @brief Transmit data on the active connection
@@ -448,7 +453,8 @@ private:
     std::shared_ptr<protocol::Solo> ensure_protocol(LaneSlot slot);
     void sync_protocol_state(LaneSlot slot);
     void rewire_protocol_handlers();
-    void connect_lane(LaneSlot slot, const network::Endpoint& node_endpoint);
+    void connect_lane(LaneSlot slot, const network::Endpoint& node_endpoint,
+                      std::string_view noise_peer_name = {});
     void handle_lane_event(LaneSlot slot, uint64_t transport_generation,
                            network::Result::Code result, network::Shared_payload&& receive_buffer);
     void finalize_lane_connection(LaneSlot slot, uint64_t transport_generation, bool deferred);
@@ -464,7 +470,7 @@ private:
      * @brief Initialize the configured primary connection lane
      * @param node_endpoint Node endpoint
      */
-    void connect_primary(const network::Endpoint& node_endpoint);
+    void connect_primary(const network::Endpoint& node_endpoint, std::string_view noise_peer_name);
 
     /**
      * @brief Initialize the secondary connection lane
@@ -527,6 +533,7 @@ private:
     std::vector<uint8_t> m_tritium_genesis;
     uint16_t m_keepalive_interval_hours{24};
     Connection_callback m_pending_connect_callback;
+    std::optional<asio::steady_timer> m_initial_auth_timer;
     ProtocolLane m_primary_requested_lane{ProtocolLane::UNKNOWN};
     ProtocolLane m_secondary_requested_lane{ProtocolLane::UNKNOWN};
 

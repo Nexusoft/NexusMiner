@@ -14,6 +14,7 @@ struct ClientOptions {
     std::string failover_address;
     std::string server_name_override;
     std::uint16_t port{0};
+    bool mining_noise{false};
 };
 
 } // namespace nexusminer::network::tls

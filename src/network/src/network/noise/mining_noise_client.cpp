@@ -2,6 +2,19 @@
 
 namespace nexusminer::network::noise {
 
+std::string MiningNoiseClient::key_hex(const ServerKey& key)
+{
+    constexpr char digits[] = "0123456789abcdef";
+    std::string hex;
+    hex.reserve(key.size() * 2);
+    for (const auto byte : key)
+    {
+        hex.push_back(digits[byte >> 4]);
+        hex.push_back(digits[byte & 0x0f]);
+    }
+    return hex;
+}
+
 MiningNoiseClient::MiningNoiseClient(Lane lane)
 {
     NexusMiningNoise* session = nullptr;

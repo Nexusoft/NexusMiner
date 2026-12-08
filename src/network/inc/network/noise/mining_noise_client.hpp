@@ -6,7 +6,10 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
+
+namespace asio::ip { class address; }
 
 namespace nexusminer::network::noise {
 
@@ -38,6 +41,9 @@ public:
     int verify_or_pin(const std::string& pin_file, const ServerKey* required = nullptr);
     int seal(const std::vector<std::uint8_t>& data, std::vector<std::uint8_t>& record);
     int open(const std::vector<std::uint8_t>& record, std::vector<std::uint8_t>& data);
+    static std::string endpoint_pin_file(const asio::ip::address& address, std::uint16_t port,
+                                         std::string_view peer_name = {});
+    static std::string key_hex(const ServerKey& key);
 
 private:
     std::unique_ptr<NexusMiningNoise, decltype(&nexus_mining_noise_free)> m_session{

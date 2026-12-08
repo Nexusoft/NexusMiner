@@ -92,7 +92,8 @@ NodeSession::NodeSession(
     m_logger->info("[NodeSession:{}] Initialized with channel {}", m_node_label, channel);
 }
 
-bool NodeSession::connect(const network::Endpoint& node_endpoint, Connection_callback callback)
+bool NodeSession::connect(const network::Endpoint& node_endpoint, Connection_callback callback,
+                          std::string_view noise_peer_name)
 {
     if (m_stopped.load(std::memory_order_acquire)) {
         m_logger->warn("[NodeSession:{}] Cannot connect - session is stopped", m_node_label);
@@ -106,15 +107,15 @@ bool NodeSession::connect(const network::Endpoint& node_endpoint, Connection_cal
     m_pending_connect_callback = std::move(callback);
 
     // Start with the configured primary lane.
-    connect_primary(node_endpoint);
+    connect_primary(node_endpoint, noise_peer_name);
 
     return true;
 }
 
-void NodeSession::connect_primary(const network::Endpoint& node_endpoint)
+void NodeSession::connect_primary(const network::Endpoint& node_endpoint, std::string_view noise_peer_name)
 {
     m_primary_requested_lane = determine_lane_from_port(node_endpoint.port());
-    connect_lane(LaneSlot::Primary, node_endpoint);
+    connect_lane(LaneSlot::Primary, node_endpoint, noise_peer_name);
 }
 
 void NodeSession::connect_secondary(const network::Endpoint& node_endpoint)
@@ -205,7 +206,8 @@ void NodeSession::rewire_protocol_handlers()
     apply_protocol_handlers(LaneSlot::Secondary);
 }
 
-void NodeSession::connect_lane(LaneSlot slot, const network::Endpoint& node_endpoint)
+void NodeSession::connect_lane(LaneSlot slot, const network::Endpoint& node_endpoint,
+                               std::string_view noise_peer_name)
 {
     auto descriptor = lane(slot);
     ensure_protocol(slot);
@@ -238,7 +240,7 @@ void NodeSession::connect_lane(LaneSlot slot, const network::Endpoint& node_endp
         connection_callback(result, std::move(receive_buffer));
     };
 
-    auto connection = m_socket->connect(node_endpoint, observed_callback);
+    auto connection = m_socket->connect(node_endpoint, observed_callback, noise_peer_name);
     if (!connection) {
         m_logger->error("[NodeSession:{}] {} connection setup returned null connection",
                         m_node_label, descriptor.label);
@@ -379,6 +381,7 @@ void NodeSession::finalize_lane_connection(LaneSlot slot, uint64_t transport_gen
 
 void NodeSession::complete_pending_connect(bool success)
 {
+    m_initial_auth_timer.reset();
     if (!m_pending_connect_callback) {
         return;
     }
@@ -553,6 +556,25 @@ bool NodeSession::begin_lane_authentication(LaneSlot slot, uint64_t transport_ge
             complete_pending_connect(false);
         }
         return false;
+    }
+
+    if (slot == LaneSlot::Primary && m_pending_connect_callback && m_config.get_enable_noise()) {
+        m_initial_auth_timer.emplace(*m_io_context);
+        m_initial_auth_timer->expires_after(std::chrono::seconds(15));
+        m_initial_auth_timer->async_wait([weak_self, transport_generation](const asio::error_code& error) {
+            auto self = weak_self.lock();
+            if (error || !self || !self->is_transport_generation_current(transport_generation) ||
+                !self->m_pending_connect_callback) {
+                return;
+            }
+            self->m_logger->error("[NodeSession:{}] Initial Falcon authentication timed out",
+                                  self->m_node_label);
+            // Closing goes through the normal connection-failure path, including the initial retry.
+            auto connection = self->m_primary_connection;
+            if (connection) {
+                connection->close();
+            }
+        });
     }
 
     m_logger->info("[NodeSession:{}] {} authentication initiated", m_node_label, descriptor.label);

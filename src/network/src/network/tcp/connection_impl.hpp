@@ -11,9 +11,15 @@
 #include <spdlog/spdlog.h>
 #include <queue>
 #include <memory>
+#include <string_view>
 #include <asio/ssl.hpp>
 #include <asio/steady_timer.hpp>
 #include <openssl/x509v3.h>
+#ifdef NEXUSMINER_ENABLE_NOISE
+#include <algorithm>
+#include "asio/read.hpp"
+#include "network/noise/mining_noise_client.hpp"
+#endif
 
 namespace nexusminer {
 namespace network {
@@ -32,7 +38,7 @@ class Connection_impl
 public:
     Connection_impl(std::shared_ptr<::asio::io_context> io_context,
                     Endpoint remote_endpoint, Endpoint local_endpoint, Connection::Handler handler,
-                    const tls::ClientOptions& tls_options = {});
+                    const tls::ClientOptions& tls_options = {}, std::string_view noise_peer_name = {});
     Connection_impl(std::shared_ptr<::asio::io_context> io_context,
                     std::shared_ptr<Protocol_socket> asio_socket, Endpoint remote_endpoint);
     ~Connection_impl() override;
@@ -64,6 +70,16 @@ private:
     void receive();
     void receive_tls();
     void start_tls_handshake();
+#ifdef NEXUSMINER_ENABLE_NOISE
+    void start_noise_handshake();
+    void receive_noise();
+    void read_noise_record(std::shared_ptr<noise::EncryptedPacketSizes::Prefix> prefix,
+                           std::size_t prefix_bytes);
+    void fail_noise(std::string detail, Result::Code code);
+    std::unique_ptr<noise::MiningNoiseClient> m_noise;
+    std::unique_ptr<asio::steady_timer> m_noise_record_timer;
+    std::size_t m_noise_record_generation{0};
+#endif
     EmptyReadAction classify_empty_read();
     void change(Result::Code code);
     void close_internal(Result::Code code);
@@ -75,9 +91,10 @@ private:
     std::shared_ptr<::asio::io_context> m_io_context;
     std::shared_ptr<Protocol_socket> m_asio_socket;
     tls::ClientOptions m_tls_options;
+    std::string m_noise_peer_name;
     std::shared_ptr<asio::ssl::stream<Protocol_socket&>> m_tls_stream;
     std::unique_ptr<asio::steady_timer> m_handshake_timer;
-    bool m_tls_authenticated{false};
+    bool m_secure_authenticated{false};
     Endpoint m_remote_endpoint;
     Endpoint m_local_endpoint;
     std::queue<Shared_payload> m_tx_queue;
@@ -90,10 +107,12 @@ private:
 template<typename ProtocolDescriptionType>
 inline Connection_impl<ProtocolDescriptionType>::Connection_impl(
     std::shared_ptr<::asio::io_context> io_context, Endpoint remote_endpoint,
-    Endpoint local_endpoint, Connection::Handler handler, const tls::ClientOptions& tls_options)
+    Endpoint local_endpoint, Connection::Handler handler, const tls::ClientOptions& tls_options,
+    std::string_view noise_peer_name)
     : m_io_context{std::move(io_context)}
     , m_asio_socket{std::make_shared<Protocol_socket>(*m_io_context)}
     , m_tls_options{tls_options}
+    , m_noise_peer_name{noise_peer_name}
     , m_remote_endpoint{std::move(remote_endpoint)}
     , m_local_endpoint{std::move(local_endpoint)}
     , m_tx_queue{}
@@ -172,6 +191,12 @@ inline Result::Code Connection_impl<ProtocolDescriptionType>::connect()
 	{
         return Result::error;
     }
+    if (m_tls_options.mining_noise && m_tls_options.context)
+        return Result::error;
+#ifndef NEXUSMINER_ENABLE_NOISE
+    if (m_tls_options.mining_noise)
+        return Result::error;
+#endif
 
     std::weak_ptr<Connection_impl<ProtocolDescriptionType>> weak_self = this->shared_from_this();
     auto endpoint = get_endpoint_base<Protocol_endpoint>(m_remote_endpoint);
@@ -187,6 +212,10 @@ inline Result::Code Connection_impl<ProtocolDescriptionType>::connect()
             {
                 if(self->m_tls_options.context)
                     self->start_tls_handshake();
+#ifdef NEXUSMINER_ENABLE_NOISE
+                else if(self->m_tls_options.mining_noise)
+                    self->start_noise_handshake();
+#endif
                 else
                     self->change(Result::Code::connection_ok);
             }
@@ -254,10 +283,191 @@ inline void Connection_impl<ProtocolDescriptionType>::start_tls_handshake()
                 self->change(Result::Code::connection_error);
                 return;
             }
-            self->m_tls_authenticated = true;
+            self->m_secure_authenticated = true;
             self->change(Result::Code::connection_ok);
         });
 }
+
+#ifdef NEXUSMINER_ENABLE_NOISE
+template<typename ProtocolDescriptionType>
+inline void Connection_impl<ProtocolDescriptionType>::fail_noise(std::string detail, Result::Code code)
+{
+    if (m_logger)
+        m_logger->error("[Noise] {}", detail);
+    close_internal(code);
+}
+
+template<typename ProtocolDescriptionType>
+inline void Connection_impl<ProtocolDescriptionType>::start_noise_handshake()
+{
+    using Client = noise::MiningNoiseClient;
+    m_noise = std::make_unique<Client>(m_protocol_lane == ProtocolLane::LEGACY ?
+                                      Client::Lane::legacy : Client::Lane::stateless);
+    auto hello = std::make_shared<Client::ClientHello>();
+    if (const auto status = m_noise->start(*hello); status < 0)
+    {
+        fail_noise("Could not start handshake: " + std::to_string(status), Result::connection_error);
+        return;
+    }
+
+    m_handshake_timer = std::make_unique<asio::steady_timer>(*m_io_context);
+    m_handshake_timer->expires_after(std::chrono::seconds(5));
+    m_handshake_timer->async_wait([weak = get_weak_self()](const asio::error_code& error) {
+        if (!error)
+            if (auto self = weak.lock(); self && self->m_connection_handler && !self->m_secure_authenticated)
+                self->fail_noise("Handshake timed out", Result::connection_error);
+    });
+
+    asio::async_write(*m_asio_socket, asio::buffer(*hello),
+        [weak = get_weak_self(), hello, socket = m_asio_socket](const asio::error_code& error, std::size_t) {
+            const auto self = weak.lock();
+            if (!self || !self->m_connection_handler)
+                return;
+            if (error)
+            {
+                self->fail_noise("Could not send client hello: " + error.message(), Result::connection_error);
+                return;
+            }
+            auto reply = std::make_shared<Client::ServerHello>();
+            asio::async_read(*socket, asio::buffer(*reply),
+                [weak, reply, socket](const asio::error_code& read_error, std::size_t) {
+                    const auto client = weak.lock();
+                    if (!client || !client->m_connection_handler)
+                        return;
+                    if (read_error)
+                    {
+                        client->fail_noise("Could not read server hello: " + read_error.message(),
+                                           Result::connection_error);
+                        return;
+                    }
+                    Client::ServerKey key;
+                    if (const auto status = client->m_noise->finish(*reply, key); status < 0)
+                    {
+                        client->fail_noise("Invalid server hello: " + std::to_string(status),
+                                           Result::connection_error);
+                        return;
+                    }
+
+                    const auto endpoint = get_endpoint_base<Protocol_endpoint>(client->m_remote_endpoint);
+                    try
+                    {
+                        const auto pin = Client::endpoint_pin_file(
+                            endpoint.address(), endpoint.port(), client->m_noise_peer_name);
+                        const auto result = client->m_noise->verify_or_pin(pin);
+                        if (result < 0)
+                        {
+                            client->fail_noise(result == NEXUS_NOISE_IDENTITY ? "Server key changed; refusing connection"
+                                : "Could not verify or store server pin: " + std::to_string(result),
+                                Result::connection_error);
+                            return;
+                        }
+                        if (result == 1 && client->m_logger)
+                            client->m_logger->warn("[Noise] First-use server key (not verified out of band): {}",
+                                                   Client::key_hex(key));
+                    }
+                    catch (const std::exception& exception)
+                    {
+                        client->fail_noise(exception.what(), Result::connection_error);
+                        return;
+                    }
+                    client->m_handshake_timer->cancel();
+                    client->m_noise_record_timer = std::make_unique<asio::steady_timer>(*client->m_io_context);
+                    client->m_secure_authenticated = true;
+                    if (client->m_logger)
+                        client->m_logger->info("[Noise] Mining transport established");
+                    client->change(Result::connection_ok);
+                });
+        });
+}
+
+template<typename ProtocolDescriptionType>
+inline void Connection_impl<ProtocolDescriptionType>::receive_noise()
+{
+    auto prefix = std::make_shared<noise::EncryptedPacketSizes::Prefix>();
+    // Idle connections have no record deadline; start it only once a byte arrives.
+    m_asio_socket->async_read_some(asio::buffer(*prefix),
+        [weak = get_weak_self(), prefix, socket = m_asio_socket](const asio::error_code& error, std::size_t count) {
+            auto self = weak.lock();
+            if (!self || !self->m_connection_handler)
+                return;
+            if (error)
+            {
+                self->fail_noise("Could not read record length: " + error.message(), Result::connection_aborted);
+                return;
+            }
+            self->read_noise_record(prefix, count);
+        });
+}
+
+template<typename ProtocolDescriptionType>
+inline void Connection_impl<ProtocolDescriptionType>::read_noise_record(
+    std::shared_ptr<noise::EncryptedPacketSizes::Prefix> prefix, std::size_t prefix_bytes)
+{
+    const auto generation = ++m_noise_record_generation;
+    m_noise_record_timer->expires_after(std::chrono::seconds(5));
+    m_noise_record_timer->async_wait([weak = get_weak_self(), generation](const asio::error_code& error) {
+        if (!error)
+            if (auto self = weak.lock(); self && self->m_connection_handler &&
+                self->m_noise_record_generation == generation)
+                self->fail_noise("Encrypted record timed out", Result::connection_aborted);
+    });
+
+    const auto read_body =
+        [weak = get_weak_self(), prefix, socket = m_asio_socket](const asio::error_code& error, std::size_t) {
+            auto self = weak.lock();
+            if (!self || !self->m_connection_handler)
+                return;
+            if (error)
+            {
+                self->fail_noise("Could not read record length: " + error.message(), Result::connection_aborted);
+                return;
+            }
+            const auto size = noise::EncryptedPacketSizes::from_prefix(*prefix);
+            if (size < 0)
+            {
+                self->fail_noise("Invalid encrypted record length", Result::connection_aborted);
+                return;
+            }
+            auto record = std::make_shared<Payload>(static_cast<std::size_t>(size));
+            std::copy(prefix->begin(), prefix->end(), record->begin());
+            asio::async_read(*socket, asio::buffer(record->data() + prefix->size(), record->size() - prefix->size()),
+                [weak, record, socket](const asio::error_code& read_error, std::size_t) {
+                    auto client = weak.lock();
+                    if (!client || !client->m_connection_handler)
+                        return;
+                    ++client->m_noise_record_generation;
+                    client->m_noise_record_timer->cancel();
+                    if (read_error)
+                    {
+                        client->fail_noise("Could not read encrypted record: " + read_error.message(),
+                                           Result::connection_aborted);
+                        return;
+                    }
+                    auto plain = std::make_shared<Payload>();
+                    if (client->m_noise->open(*record, *plain) < 0)
+                    {
+                        client->fail_noise("Encrypted record authentication failed", Result::connection_aborted);
+                        return;
+                    }
+                    try
+                    {
+                        client->m_connection_handler(Result::receive_ok, std::move(plain));
+                    }
+                    catch (const std::exception& exception)
+                    {
+                        client->fail_noise(exception.what(), Result::connection_closed);
+                        return;
+                    }
+                    if (client->m_connection_handler)
+                        client->receive_noise();
+                });
+        };
+    if (prefix_bytes == prefix->size())
+        read_body({}, 0);
+    else
+        asio::async_read(*m_asio_socket, asio::buffer(*prefix) + prefix_bytes, read_body);
+}
+#endif
 
 template<typename ProtocolDescriptionType>
 inline void Connection_impl<ProtocolDescriptionType>::receive_tls()
@@ -292,6 +502,15 @@ inline void Connection_impl<ProtocolDescriptionType>::receive_tls()
 template<typename ProtocolDescriptionType>
 inline void Connection_impl<ProtocolDescriptionType>::receive()
 {
+#ifdef NEXUSMINER_ENABLE_NOISE
+    if (m_noise_record_timer)
+        m_noise_record_timer->cancel();
+    if (m_noise)
+    {
+        receive_noise();
+        return;
+    }
+#endif
     if(m_tls_stream)
     {
         receive_tls();
@@ -654,11 +873,11 @@ bool Connection_impl<ProtocolDescriptionType>::transmit(Shared_payload tx_buffer
         return false;
     }
 
-    if (m_tls_options.context && !m_tls_authenticated)
+    if ((m_tls_options.context || m_tls_options.mining_noise) && !m_secure_authenticated)
     {
         if (m_logger)
         {
-            m_logger->warn("[TLS] Cannot transmit before the authenticated handshake completes");
+            m_logger->warn("Cannot transmit before the secure mining handshake completes");
         }
         return false;
     }
@@ -702,7 +921,7 @@ bool Connection_impl<ProtocolDescriptionType>::transmit(Shared_payload tx_buffer
         transmit_trigger();
     }
 
-    return true;
+    return static_cast<bool>(m_connection_handler);
 }
 
 template<typename ProtocolDescriptionType>
@@ -838,9 +1057,30 @@ void Connection_impl<ProtocolDescriptionType>::transmit_trigger()
         }
     }
     
+    auto wire = payload;
+#ifdef NEXUSMINER_ENABLE_NOISE
+    if (m_noise)
+    {
+        wire = std::make_shared<Payload>();
+        Payload chunk;
+        Payload record;
+        for (auto begin = payload->begin(); begin != payload->end();)
+        {
+            const auto count = std::min<std::ptrdiff_t>(payload->end() - begin, noise::EncryptedPacketSizes::max_plaintext);
+            chunk.assign(begin, begin + count);
+            if (m_noise->seal(chunk, record) < 0)
+            {
+                fail_noise("Could not encrypt outgoing mining record", Result::connection_aborted);
+                return;
+            }
+            wire->insert(wire->end(), record.begin(), record.end());
+            begin += count;
+        }
+    }
+#endif
     auto completion =
         // don't forget to keep the payload until transmission has been completed!!!
-        [weak_self = get_weak_self(), payload, stream = m_tls_stream, socket = m_asio_socket](const ::asio::error_code& error, std::size_t /*bytes_transferred*/)
+        [weak_self = get_weak_self(), wire, stream = m_tls_stream, socket = m_asio_socket](const ::asio::error_code& error, std::size_t /*bytes_transferred*/)
         {
             auto self = weak_self.lock();
             if (!self)
@@ -884,9 +1124,9 @@ void Connection_impl<ProtocolDescriptionType>::transmit_trigger()
             }
         };
     if(m_tls_stream)
-        ::asio::async_write(*m_tls_stream, ::asio::buffer(*payload), std::move(completion));
+        ::asio::async_write(*m_tls_stream, ::asio::buffer(*wire), std::move(completion));
     else
-        ::asio::async_write(*m_asio_socket, ::asio::buffer(*payload), std::move(completion));
+        ::asio::async_write(*m_asio_socket, ::asio::buffer(*wire), std::move(completion));
 }
 
 template<typename ProtocolDescriptionType>
@@ -900,7 +1140,7 @@ inline void Connection_impl<ProtocolDescriptionType>::close_internal(Result::Cod
 {
     if (m_connection_handler) 
     {
-        m_tls_authenticated = false;
+        m_secure_authenticated = false;
         if(m_handshake_timer)
             m_handshake_timer->cancel();
         if (m_asio_socket->is_open()) 
@@ -912,6 +1152,14 @@ inline void Connection_impl<ProtocolDescriptionType>::close_internal(Result::Cod
 
         auto const connection_handler = std::move(m_connection_handler);
         m_connection_handler = nullptr;
+#ifdef NEXUSMINER_ENABLE_NOISE
+        if (m_noise)
+        {
+            m_noise.reset();
+            while (!m_tx_queue.empty())
+                m_tx_queue.pop();
+        }
+#endif
         connection_handler(code, Shared_payload{});
     }
 }

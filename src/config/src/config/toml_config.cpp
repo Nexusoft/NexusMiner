@@ -74,6 +74,11 @@ namespace config
                 std::string key, value;
                 if (!parse_key_value(line, key, value))
                 {
+                    if (current_section == "noise")
+                    {
+                        m_logger->error("[Config] Invalid [noise] setting on line {}", line_number);
+                        return false;
+                    }
                     m_logger->warn("Invalid line {} in {}: {}", line_number, filename, line);
                     continue;
                 }
@@ -333,6 +338,21 @@ namespace config
                     {
                         config.set_enable_chacha20_wrapping(parse_bool_value(value));
                     }
+                }
+                else if (current_section == "noise")
+                {
+                    if (key != "enable")
+                    {
+                        m_logger->error("[Config] Unknown [noise] key: {}", key);
+                        return false;
+                    }
+                    const auto enabled = trim(value.substr(0, value.find('#')));
+                    if (enabled != "true" && enabled != "false")
+                    {
+                        m_logger->error("[Config] [noise] enable must be true or false");
+                        return false;
+                    }
+                    config.set_enable_noise(enabled == "true");
                 }
                 else if (current_section == "tls")
                 {
