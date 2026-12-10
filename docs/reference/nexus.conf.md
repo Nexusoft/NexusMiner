@@ -1,6 +1,7 @@
 # NexusMiner Configuration Reference
 
-Complete reference for all configuration options in NexusMiner.
+Reference for NexusMiner's mining configuration. This file describes the
+miner config, not the node's `nexus.conf`.
 
 ## Table of Contents
 1. [Configuration Formats](#configuration-formats)
@@ -42,15 +43,15 @@ See [docs/reference/toml-format.md](toml-format.md) for complete TOML guide.
 Filenames not ending in `.config`, including `.conf` and `.toml`, use the JSON parser.
 ```json
 {
+    "version": 1,
     "wallet_ip": "127.0.0.1",
     "port": 8323,
-    "mining_mode": "SOLO"
+    "mining_mode": "PRIME"
 }
 ```
 
-**Example Files:**
-- `docs/reference/config-examples/MASTER_REFERENCE.conf` - Complete JSON documentation
-- `docs/reference/config-examples/basic-example.conf` - Simple JSON template
+These snippets illustrate individual settings. See [mining setup](../../configs/README.md)
+for starter profiles, or [historical examples](config-examples/README.md) for older layouts.
 
 ---
 
@@ -59,7 +60,7 @@ Filenames not ending in `.config`, including `.conf` and `.toml`, use the JSON p
 ### `wallet_ip` / `[wallet] ip`
 **Type:** String  
 **Default:** `"127.0.0.1"`  
-**Description:** IP address of the Nexus node to connect to.
+**Description:** IP address or hostname of the Nexus node to connect to.
 
 **Examples:**
 ```toml
@@ -87,7 +88,7 @@ ip = "192.168.1.100"
 
 **Mining Lanes:**
 - Port `8323`: Legacy 8-bit framing with modern push behavior
-- Port `9323`: Stateless 16-bit mirror framing with the same push behavior
+- Port `9323` (or any port other than `8323`): Stateless 16-bit mirror framing with the same push behavior
 - Both lanes send `MINER_READY`, use `GET_BLOCK` for template delivery, and require explicit zero-length frames for zero-payload opcodes
 
 **Examples:**
@@ -118,10 +119,8 @@ port = 9323
 ./NexusMiner --create-keys
 ```
 
-**Security:**
-- ✅ Falcon-1024: 256-bit quantum security (recommended, default)
-- ✅ Falcon-512: 128-bit quantum security
-- ⚠️ Public key can be shared safely
+Key generation defaults to Falcon-1024. Share only the public key with the
+node operator when needed for authorization.
 
 **Example:**
 ```toml
@@ -135,7 +134,8 @@ pubkey = "0123456789abcdef..."  # 897 or 1793 bytes hex
 
 ### `miner_falcon_privkey` / `[falcon] privkey`
 **Type:** String (Hex)  
-**Length:** depends on the Falcon key type; store the complete hex output from the key generator.
+**Length:** 1281 bytes (Falcon-512) or 2305 bytes (Falcon-1024), encoded as hex.
+Copy the complete private-key output from the key generator.
 **Description:** Falcon private key for signing authentication.
 
 **Security:**
@@ -152,7 +152,7 @@ chmod 600 miner.conf
 **Example:**
 ```toml
 [falcon]
-privkey = "fedcba9876543210..."  # 2305 or 4609 bytes hex
+privkey = "YOUR_FALCON_PRIVKEY_HEX_HERE"
 ```
 
 ---
@@ -194,15 +194,8 @@ genesis = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
 **Description:** Mining channel selection.
 
 **Channel Types:**
-- **1 (Prime Channel):**
-  - CPU mining
-  - Proof-of-Work: Prime number discovery
-  - Best for: Multi-core CPUs, servers
-  
-- **2 (Hash Channel):**
-  - GPU/FPGA mining
-  - Proof-of-Work: SK1024 hashing
-  - Best for: GPUs, FPGAs
+- **1 (Prime):** CPU or compatible GPU, with a Prime-enabled build.
+- **2 (Hash):** CPU, NVIDIA CUDA GPU, or FPGA workers.
 
 **Examples:**
 ```toml
@@ -263,23 +256,20 @@ reward_address = "a1000000000000000000000000000000000000000000000000000000000000
 
 ## Worker Configuration
 
-### `count` / `[workers] count`
+### `[workers] count`
 **Type:** Integer  
-**Default:** 1  
-**Valid Range:** 1-256  
-**Description:** Number of mining workers to create.
+**Default:** 0 (set a positive value to create workers).
+
+**Description:** Number of mining workers to create in a `.config` file.
+For JSON, set each worker in the `workers` array.
 
 **Recommendations:**
 
 **CPU (Prime Channel):**
 ```toml
-# Use number of physical cores
 [workers]
-count = 8  # For 8-core CPU
-
-# High-core-count systems
-[workers]
-count = 96  # For Threadripper 128-core (leave some for OS)
+count = 8  # Start with a value that suits your CPU.
+hardware = "cpu"
 ```
 
 **GPU (Hash Channel):**
@@ -291,6 +281,10 @@ hardware = "gpu"
 [gpu]
 device = 0  # Uses devices 0, 1, 2, and 3
 ```
+
+For CUDA Hash use one worker per device, with device indices in `0`–`7`.
+A `.config` file selects only one worker type. A `[gpu] device` setting
+selects GPU workers unless a later `[workers] hardware` overrides it.
 
 **Hybrid (CPU + GPU):**
 ```json
@@ -519,7 +513,8 @@ local_ip = "0.0.0.0"     # Bind to all interfaces
 
 ### `keepalive_interval` / `[network] keepalive_interval`
 **Type:** Integer  
-**Default:** 24 hours  
+**Default:** 24 hours in `.config`; 12 hours in JSON.
+
 **Valid Range:** 1-168 hours  
 **Description:** Session keepalive ping interval in hours. Controls how often SESSION_KEEPALIVE packets are sent to prevent session cache eviction on the node.
 
@@ -546,14 +541,14 @@ keepalive_interval = 1
 
 ### TLS/SSL Settings
 
-**Not active for mining connections:** these fields are parsed but are not
-used by the current mining connection. Use a secure tunnel for remote mining;
-setting `enable_tls` does not encrypt the connection.
+Native mining TLS is experimental and not ready for deployment. Use a
+trusted encrypted tunnel for production remote mining. On matching lab
+builds, TLS protects the entire stream and never falls back to plaintext.
 
 #### `enable_tls`
 **Type:** Boolean  
 **Default:** `false`
-**Description:** Reserved setting; currently does not enable TLS.
+**Description:** Opt in to TLS. Use `[tls] enable_tls` in `.config` files.
 
 **Example:**
 ```json
@@ -563,7 +558,17 @@ setting `enable_tls` does not encrypt the connection.
 }
 ```
 
-**Historical design:** [docs/current/security/tls-https.md](../current/security/tls-https.md)
+**See:** [Mining TLS](../current/security/tls-https.md).
+
+---
+
+#### `ssl_port`
+**Type:** Integer
+
+**Default:** `0` (use the mining port)
+
+**Description:** Physical TLS destination. The wallet mining port still
+chooses the framing lane. In `.config`, set `[tls] ssl_port`.
 
 ---
 
@@ -577,16 +582,15 @@ setting `enable_tls` does not encrypt the connection.
 #### `tls_verify_peer`
 **Type:** Boolean  
 **Default:** `true`  
-**Description:** Verify peer TLS certificate.
-
-⚠️ Only disable for testing! Production should always verify.
+**Description:** Verify the peer certificate. Must be `true` when TLS is enabled.
 
 ---
 
 #### `tls_server_name`
 **Type:** String  
 **Default:** `""` (use wallet_ip)  
-**Description:** Server Name Indication for TLS handshake.
+**Description:** Override the host identity used for verification. Empty
+uses the connected host, including on failover.
 
 ---
 
@@ -619,6 +623,14 @@ setting `enable_tls` does not encrypt the connection.
 **Description:** Password for encrypted client key (optional).
 
 ---
+
+### Noise transport
+
+Set `[noise] enable = true` (`enable_noise` in JSON) only on a compatible
+native 64-bit Linux build with a matching Noise-enabled node. Noise uses the
+normal mining port and cannot be combined with TLS. See [the Noise pilot
+instructions](../current/security/tls-https.md#certificate-free-solo-mining-transport)
+for first-use key verification.
 
 ## Logging
 
@@ -672,41 +684,21 @@ level = 2
 
 ---
 
-### Physical Falcon Signatures
+### Falcon signing
 
-#### `enable_physical_falcon` / `[falcon] enable_block_signing`
-**Type:** Boolean  
-**Default:** `false`  
-**Description:** Enable physical block signatures (stored on blockchain).
-
-**Impact:**
-- Adds ~809 bytes per block submission (Falcon-512)
-- Adds ~1577 bytes per block submission (Falcon-1024)
-- Provides emergency backup authentication
-- OFF by default for zero blockchain overhead
-
-**Example:**
-```toml
-[falcon]
-enable_block_signing = false
-```
-
-**See:** [docs/current/authentication/unified-falcon-protocol.md](../current/authentication/unified-falcon-protocol.md)
+The current `.config` parser treats `[falcon] enable_block_signing` as
+an alias for `enable_disposable_falcon`, not as a physical signer toggle.
+Leave signing at the default. The `enable_physical_falcon` setting
+described in older notes is not supported by the current config parser.
 
 ---
 
 ### ChaCha20 Encryption
 
-**Status:** ALWAYS ON (core protocol security)
-
-ChaCha20-Poly1305 encryption is always enabled for:
-- Session ID protection
-- Falcon public key wrapping (for remote mining)
-- Genesis-derived key agreement
-
-**See:**
-- [docs/current/security/chacha20-encryption.md](../current/security/chacha20-encryption.md)
-- [docs/current/authentication/genesis-first-protocol.md](../current/authentication/genesis-first-protocol.md)
+`enable_chacha20_wrapping` is a legacy parser setting, not a way to control
+transport encryption. The existing packet wrapping uses ChaCha20-Poly1305
+with a key derived from the transmitted genesis hash. That value is not
+secret, so wrapping does not replace a secure transport.
 
 ---
 
@@ -730,8 +722,9 @@ ChaCha20-Poly1305 encryption is always enabled for:
 
 ### Remote Mining
 
-Use a secure tunnel between the miner and node. The TLS configuration fields
-are not connected to the mining socket and do not encrypt it.
+Use a trusted encrypted tunnel between the miner and node for production
+remote mining. The [TLS and Noise pilots](../current/security/tls-https.md)
+are opt-in and require matching node and miner builds.
 
 **Falcon Authentication:**
 - Always use Falcon-1024 for remote mining
@@ -755,17 +748,9 @@ ls -l miner.conf
 
 ## Example Configurations
 
-See the [mining setup guide](../../configs/README.md) for the recommended
-CPU Prime and NVIDIA GPU Hash examples. Retained JSON examples are under
-`docs/reference/config-examples/`.
-
-### JSON Examples
-- `MASTER_REFERENCE.conf` - Complete JSON documentation
-- `basic-example.conf` - Simple JSON template
-- `hybrid_cpu_gpu.conf` - Combined CPU+GPU
-- `multi_gpu_hash.conf` - Multi-GPU with power controls
-- `threadripper_128core_prime.conf` - High-core-count CPU
-- `remote_tls_mining.conf` - Historical TLS example (not active in mining connections)
+See the [mining setup guide](../../configs/README.md) for supported starter
+profiles. [Historical examples](config-examples/README.md) are retained for
+reference only.
 
 ---
 

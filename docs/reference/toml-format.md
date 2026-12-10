@@ -8,7 +8,7 @@ NexusMiner now supports TOML-style `.config` files as a simpler, more readable a
 
 - Files ending in `.config` are parsed as TOML
 - Other filenames, including `.conf` and `.toml`, are parsed as JSON
-- All existing `.conf` files continue to work without modification
+- Existing `.conf` files must contain JSON and still need current mining settings
 
 ## TOML Configuration Format
 
@@ -73,7 +73,7 @@ keepalive_interval = 24        # Keepalive interval in hours (1-168)
 Mining configuration:
 ```toml
 [mining]
-channel = 1                    # 1 = Prime (CPU), 2 = Hash (GPU/FPGA)
+channel = 1                    # 1 = Prime, 2 = Hash
 genesis = "abc...xyz"          # 64-character genesis hash (from wallet)
 reward_address = "a1...64hex" # 64-char genesis hash (from system/get/info; NOT a Base58 address)
 ```
@@ -83,10 +83,11 @@ Worker configuration:
 ```toml
 [workers]
 count = 8                      # Number of workers to create
+hardware = "cpu"               # "cpu" (default) or "gpu"
 ```
 
 #### [cpu]
-CPU mining settings (for Prime channel):
+CPU worker settings:
 ```toml
 [cpu]
 threads = 1                    # Threads per worker (default: 1)
@@ -99,11 +100,14 @@ hyperthreading = true          # Use hyperthreading/SMT (default: true)
 the current workers.
 
 #### [gpu]
-GPU mining settings (for Hash channel):
+GPU worker settings:
 ```toml
 [gpu]
 device = 0                     # GPU device index (default: 0)
 ```
+
+`[gpu] device` also selects GPU workers unless a later `[workers] hardware`
+overrides it. Skip this section for CPU-only configurations.
 
 #### [stats]
 Statistics output configuration:
@@ -130,15 +134,11 @@ template, configure the genesis and Falcon keys, and start the miner.
 - **Readable**: Clear section headers and key-value pairs
 - **Comments**: Use `#` for documentation
 - **Simple**: No need for quotes on numbers, no trailing commas
-- **Type-safe**: Automatic type detection (strings, numbers, booleans)
-
-### Backward Compatibility
-- All existing `.conf` (JSON) files work unchanged
-- No migration required
-- Use whichever format you prefer
+- **Simple value types**: Strings, integers, and booleans where supported by the miner
 
 ### Error Handling
-- Invalid lines are warned but don't stop parsing
+- The parser may warn about and skip invalid lines or ignore unknown keys.
+  Malformed settings in `[noise]` are rejected.
 - Provides line numbers for errors
 - Validates data ranges (e.g., keepalive_interval clamped to 1-168 hours)
 
@@ -156,8 +156,9 @@ local_ip = "0.0.0.0"      # Bind to all interfaces
                           # Or use "auto" to select the local bind address
 ```
 
-The current mining connection does not use the configured TLS settings.
-Use a secure tunnel for remote mining.
+Use a trusted encrypted tunnel for production remote mining. See the
+[transport setup guide](../../configs/README.md#optional-mining-transports)
+for the experimental TLS and Noise settings.
 
 ### Multi-threaded Workers
 ```toml
@@ -233,5 +234,5 @@ mixed CPU/GPU workers in one instance, use JSON `.conf` files.
 
 For questions or issues:
 1. Check the [mining setup guide](../../configs/README.md) and options reference
-2. See `example_configs/` for more examples
-3. Refer to the README.md for general miner documentation
+2. See [`configs/`](../../configs/) for starter profiles
+3. Refer to the [project README](../../README.md) for general miner documentation

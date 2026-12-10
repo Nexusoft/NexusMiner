@@ -593,4 +593,4 @@ All seven binaries pass under `ctest --test-dir build-prime` after
 | Worker_manager wiring | `src/worker_manager.cpp` (`create_workers_locked` Stone-7 block; `stop_all_workers` engine-reset block) |
 | Factory line | `src/cpu/src/cpu/prime/segment_allocator.cpp` (`make_segment_allocator_for_engine_mode`) |
 | Integration test | `src/cpu/prime_engine_integration_test.cpp` |
-| Example config | `docs/reference/config-examples/solo-mining-prime.conf` |
+| Example config | [CPU Prime starter](../../../../configs/cpu-prime-solo.config) |

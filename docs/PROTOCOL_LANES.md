@@ -44,10 +44,13 @@ opcodes so packet boundaries stay aligned.
 
 ## Lane Determination
 
-The protocol lane is **strictly determined by the remote port**:
+The protocol lane is **strictly determined by the configured node mining port**:
 
 * **Port 8323** → LEGACY lane, 8-bit framing
 * **Port 9323 (or any other port)** → STATELESS lane, 16-bit mirror framing
+
+With experimental TLS, `ssl_port` can override the TCP destination without
+changing the framing lane. See [Mining TLS](current/security/tls-https.md).
 
 **Important:** This determination is immutable per connection. The protocol **never** attempts to detect the lane by examining byte values. Once a connection is established, its lane cannot change.
 

@@ -4,13 +4,18 @@
 
 This document explains what legacy features were removed from NexusMiner and provides migration instructions.
 
+> Historical migration notes. Current NexusMiner release profiles mine solo
+> against a compatible node; they are not pool configurations. Start with
+> [mining setup](../../configs/README.md).
+
 ---
 
 ## 1. Pool Mining Removed
 
 ### Why?
 
-**The Nexus Node IS the Pool** - Pool mining has been superseded by the node's built-in pool functionality. The node itself now provides pool-like features through its native mining interface.
+NexusMiner removed its dedicated pool protocol and now uses the node's solo
+mining interface.
 
 ### What Was Removed?
 
@@ -23,9 +28,9 @@ This document explains what legacy features were removed from NexusMiner and pro
 ### Migration Path
 
 **For Pool Miners:**
-- Connect directly to Nexus nodes that provide pool services
+- Connect directly to your compatible Nexus node
 - Use SOLO mining mode with Falcon authentication
-- The node handles reward distribution and pooling internally
+- Configure your Tritium genesis and reward address; this does not set up pooled payouts
 
 **Configuration Changes:**
 ```json

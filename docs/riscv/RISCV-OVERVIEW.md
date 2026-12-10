@@ -32,7 +32,7 @@ attractive because:
 |---------|---------|
 | **RVA22** | Minimum baseline: rv64gc + Zba/Zbb + V (RVV 1.0, VLEN≥128) |
 | **RVA23** | Adds Zksh, Zknd/Zkne, Zbkb/Zbkc, Zkr — full crypto suite |
-| **rv64gcv\_zk** | Build flag used by the `riscv64-cross` preset |
+| **rv64gcv\_zbkb\_zbkc** | Target of the `riscv` preset; for cross-compilation, select the [cross-toolchain](BUILD-RISCV.md#3-cross-compilation) |
 
 NexusMiner compiles to `rv64gcv_zk` (RVA22 + full Zk suite).  Older silicon
 that only supports `rv64gc` falls back to the scalar C++ path automatically at

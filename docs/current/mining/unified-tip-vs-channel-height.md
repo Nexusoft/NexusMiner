@@ -268,9 +268,9 @@ All height values in the mining protocol use one of two semantics:
 > They are inconsistent — GET_ROUND does **not** follow GET_HEIGHT's convention.
 > NexusMiner applies **no normalization** to GET_ROUND values.
 
-> **Node compatibility**: The 16-byte GET_ROUND format is specific to the
-> [NamecoinGithub/LLL-TAO](https://github.com/NamecoinGithub/LLL-TAO) fork
-> (branch `NODE`).  Standard Nexusoft/LLL-TAO sends NEW_ROUND with 0-byte payload.
+> **Node compatibility:** The 16-byte GET_ROUND response is implemented in the
+> [NamecoinGithub/LLL-TAO fork](https://github.com/NamecoinGithub/LLL-TAO).
+> Older nodes may send NEW_ROUND with an empty payload.
 
 ---
 

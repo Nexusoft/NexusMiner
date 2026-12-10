@@ -1,5 +1,9 @@
 # Falcon Dual Signature System - Miner Guide
 
+> Historical design notes: do not use the examples below as current miner
+> configuration. Follow [key generation](../authentication/falcon-keygen-guide.md)
+> and the [configuration reference](../../reference/nexus.conf.md).
+
 **Critical Security Feature**
 
 Nexus mining uses a **dual Falcon signature system** that separates session authentication from blockchain proof. Understanding both signatures is essential for secure mining operations.
@@ -996,7 +1000,7 @@ sudo udevadm control --reload-rules
 ### External Resources
 
 **Nexus Documentation:**
-- [LLL-TAO Node Documentation](https://github.com/Nexusoft/LLL-TAO) - Node-side protocol documentation
+- [LLL-TAO node documentation](https://github.com/NamecoinGithub/LLL-TAO/tree/NODE5/docs) - Node-side protocol documentation
 - [Tritium White Paper](https://nexus.io/ResourceHub/whitepaper) - Nexus architecture overview
 - [Mining Guide](https://nexus.io/mining) - Official mining guide
 
@@ -1039,6 +1043,6 @@ sudo udevadm control --reload-rules
 **Document Version:** 1.0  
 **Last Updated:** January 2026  
 **Maintained By:** NexusMiner Documentation Team  
-**Feedback:** [GitHub Issues](https://github.com/Nexusoft/NexusMiner/issues)
+**Feedback:** [GitHub Issues](https://github.com/NamecoinGithub/NexusMiner/issues)
 
 ---

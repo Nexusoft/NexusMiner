@@ -14,10 +14,11 @@ body { background: var(--bg); overflow-y: auto; }
 <!-- Hero -->
 <div class="index-hero">
   <h1>⛏️ Nexus Mining Staleness Logic</h1>
-  <p>Interactive Training: Correct vs incorrect <code>hashBestChain</code> staleness detection and
+  <p>Historical training outline: Correct vs incorrect <code>hashBestChain</code> staleness detection and
      ProofHash integrity across Legacy and Stateless mining lanes.<br>
      Aligned with merged PR&nbsp;#169&nbsp;/&nbsp;#170 — unified <code>block.nHeight</code> semantics.</p>
-  <a class="hero-btn" href="training.html">Open Full Training App →</a>
+  <p>The standalone training app and scenario pages are not included in this repository.</p>
+  <a class="hero-btn" href="../current/mining/unified-tip-vs-channel-height.md">Read the height-tracking reference →</a>
 </div>
 
 <!-- Scenario Grid -->
@@ -111,8 +112,7 @@ SCENARIOS.forEach(s => {
     </div>
     <div class="card-files">${s.files.replace(/\n/g,'<br>')}</div>
     <div class="card-footer">
-      <span class="card-status">🔴 Not yet reviewed</span>
-      <a class="card-link" href="scenario_${s.n}.html">Open →</a>
+      <span class="card-status">Historical scenario outline</span>
     </div>`;
   grid.appendChild(card);
 });

@@ -15,14 +15,14 @@ Detailed hardware configuration for GPU, FPGA, and CPU mining.
 | Nvidia | GTX/RTX 10x0, 20x0, 30x0 | Prime & Hash | CUDA |
 | AMD | Radeon RX6000 | Prime | Experimental ROCm / HIP |
 
-RTX 20x0 and 30x0 offer the best performance. Hash-channel mining with Nvidia
-GPUs is also supported. AMD hash-channel mining is not currently supported.
+Check the compiled CUDA architectures and toolkit requirements in the
+[build guide](../../BUILD.md). AMD Hash mining is not supported.
 
 ### GPU Quick-Start (Linux, Nvidia)
 
 ```bash
 # Install CUDA Toolkit from https://developer.nvidia.com/cuda-downloads
-sudo apt-get install -y build-essential cmake libssl-dev
+sudo apt-get install -y build-essential cmake git libssl-dev libboost-all-dev libgmp-dev
 
 git clone https://github.com/NamecoinGithub/NexusMiner.git
 cd NexusMiner && mkdir build && cd build
@@ -33,7 +33,7 @@ make -j$(nproc)
 ### AMD GPU (Linux, ROCm)
 
 ```bash
-# Install ROCm: https://rocmdocs.amd.com/en/latest/Installation_Guide/Installation_new.html
+# Install ROCm: https://rocm.docs.amd.com/en/latest/deploy/linux/index.html
 cmake -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ \
       -DCMAKE_BUILD_TYPE=Release -DWITH_GPU_AMD=On -DWITH_PRIME=On ..
 make -j$(nproc)
@@ -41,7 +41,9 @@ make -j$(nproc)
 
 ### GPU Power Controls
 
-Configure per-GPU power settings in the worker block (JSON format):
+The JSON parser reads these fields, but current workers do not apply them.
+In `.config` files, `[gpu]` accepts only `device`. This JSON fragment shows
+the historical layout, not a way to tune the GPU:
 
 ```json
 {
@@ -70,23 +72,13 @@ Configure per-GPU power settings in the worker block (JSON format):
 | `fan_speed` | 0–100 | 0 (auto) | Fan speed % (0 = auto) |
 | `target_hashrate` | 0–max | 0 (max) | Hashrate cap |
 
-**Efficiency mode example** (80% power, auto fan):
-
-```json
-"power_limit_percent": 80,
-"core_clock_offset": 0,
-"memory_clock_offset": 0,
-"fan_speed": 0
-```
-
 ---
 
 ## FPGA Mining
 
-FPGAs are the most efficient hardware for the Nexus **Hash channel**.
-
-- **Blackminer users:** see [blackminer_instructions.md](../../docs/blackminer_instructions.md)
-- **Other boards:** see [fpga_support.md](../../docs/fpga_support.md) for the full supported-board list
+The repository retains a [Hash FPGA worker](../../src/fpga/src/fpga/worker_hash.cpp)
+configured through JSON. The old Blackminer instructions and board list
+were removed; no current board-specific deployment guide is maintained here.
 
 ---
 
@@ -130,10 +122,10 @@ make -j$(nproc)
 | `threads` | 1+ | 1 | Threads per worker |
 | `affinity_mask` | bitmask | 0 | CPU core affinity (0 = OS default) |
 | `priority` | 0–4 | 2 | 0=low, 2=normal, 4=high |
-| `power_limit_percent` | 50–100 | 100 | CPU power cap |
+| `power_limit_percent` | 50–100 | 100 | Parsed but not enforced |
 | `hyperthreading` | bool | true | Use SMT/HT cores |
 | `efficiency_cores` | bool | true | Use E-cores (Intel 12th+ gen hybrid) |
-| `target_hashrate` | 0–max | 0 (max) | Hashrate cap |
+| `target_hashrate` | 0–max | 0 (max) | Parsed but not enforced |
 
 ### Multi-Core Configuration
 
@@ -159,11 +151,10 @@ complete 96-worker configuration.
 
 ## Windows Quick-Start
 
-1. Download `NexusMiner.exe` and `miner.conf` from the
-   [latest release](https://github.com/Nexusoft/NexusMiner/releases).
-2. Edit `miner.conf` and add your Falcon authentication keys (generate with
-   `NexusMiner.exe --create-keys`).
-3. Run `NexusMiner.exe`.
+Download and extract the matching Windows ZIP from the
+[latest release](https://github.com/NamecoinGithub/NexusMiner/releases).
+Follow the [mining setup guide](../../configs/README.md) to choose a template,
+configure keys and genesis, and run `.\NexusMiner.exe .\miner.config`.
 
 ### Windows Build from Source
 

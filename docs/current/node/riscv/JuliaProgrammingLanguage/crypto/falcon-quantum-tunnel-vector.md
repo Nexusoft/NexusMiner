@@ -28,7 +28,7 @@ quantum data encoding and post-quantum data-channel research.
 - Prototype: [`falcon_quantum_tunnel_vector.jl`](falcon_quantum_tunnel_vector.jl)
 - Tests: [`../tests/falcon_qtv_tests.jl`](../tests/falcon_qtv_tests.jl)
 - Diagram: [`../diagrams/09-falcon-quantum-tunnel-vector.txt`](../diagrams/09-falcon-quantum-tunnel-vector.txt)
-- C++ parity harness: [`/src/protocol/falcon_qtv_parity_test.cpp`](/src/protocol/falcon_qtv_parity_test.cpp)
+- C++ parity harness: [`src/protocol/falcon_qtv_parity_test.cpp`](../../../../../../src/protocol/falcon_qtv_parity_test.cpp)
 
 ## Model Summary
 

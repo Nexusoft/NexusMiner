@@ -131,7 +131,7 @@ Actual results will vary by silicon and clock speed.*
 flowchart TD
     START2["cmake --preset ?"] --> Q1{Target arch?}
     Q1 -->|"native x86/ARM"| NATIVE["Use: linux-release\nor macos-release preset"]
-    Q1 -->|"RISC-V cross"| CROSS["Use: riscv64-cross preset"]
+    Q1 -->|"RISC-V cross"| CROSS["Use: riscv preset with cross-toolchain"]
     CROSS --> Q2{RVV available\nin toolchain?}
     Q2 -->|"Yes (-march=rv64gcv_zk works)"| Q3{Prime mining?}
     Q2 -->|"No (older GCC <12)"| FALLBACK2["Add: -DRISCV_RVV_ENABLED=OFF\nScalar only"]

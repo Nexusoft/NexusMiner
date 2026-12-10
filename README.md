@@ -1,14 +1,15 @@
 # NexusMiner
 
-Solo mining software for [Nexus](https://nexus.io) — GPU, FPGA, CPU, and RISC-V supported, with Falcon-1024 post-quantum authentication and ChaCha20-Poly1305 session encryption.
+Solo mining software for [Nexus](https://nexus.io), with CPU and GPU workers and Falcon miner authentication.
 
 ---
 
 ## Quick Start
 
-1. Choose the binary for your OS: a **CPU Prime** build for channel 1, or an
-   **NVIDIA CUDA hash-only** build for channel 2. Hash-only builds do not
-   support Prime. GPU mining requires hardware testing.
+1. Download a binary for your OS from the [release page](https://github.com/NamecoinGithub/NexusMiner/releases):
+   a **CPU Prime** build for channel 1, or an **NVIDIA CUDA Hash** build for
+   channel 2. Hash-only builds do not support Prime. GPU mining requires
+   hardware testing.
 2. Run a synchronized Nexus node with mining enabled, then choose the matching
    config: `configs/cpu-prime-solo.config` or `configs/gpu-hash-solo.config`.
 3. Copy the template to `miner.config`, add your wallet genesis and Falcon
@@ -17,11 +18,7 @@ Solo mining software for [Nexus](https://nexus.io) — GPU, FPGA, CPU, and RISC-
 
 To build from source instead, see [BUILD.md](BUILD.md).
 
-**RISC-V cross-compile:**
-
-```bash
-cmake --preset riscv && cmake --build --preset riscv -j$(nproc)
-```
+For RISC-V, follow the [native and cross-build instructions](docs/riscv/BUILD-RISCV.md).
 
 ---
 
@@ -31,12 +28,11 @@ cmake --preset riscv && cmake --build --preset riscv -j$(nproc)
 |----------|---------|--------|
 | NVIDIA CUDA GPUs | Prime & Hash | Prime and Hash require a CUDA-enabled build; GPU hardware testing is needed |
 | AMD Radeon RX6000 | Prime | ⚠️ Experimental ROCm/HIP; AMD Hash is not implemented |
-| Blackminer FPGA | Hash | ✅ |
-| CPU (any x86-64, ARM64) | Prime | ✅ |
-| RISC-V (RVV 1.0, rv64gcv\_zk) | Hash & Prime | ✅ |
+| FPGA | Hash | Legacy worker interface; no current board setup guide |
+| CPU (x86-64, ARM64) | Prime & Hash | Prime requires a Prime-enabled build |
+| RISC-V | Hash & Prime | Source builds; Prime requires target Boost and GMP |
 
-See [docs/hardware/HARDWARE.md](docs/hardware/HARDWARE.md) for GPU power controls,
-multi-core configs, Windows build steps, and FPGA board list.  
+See the [hardware guide](docs/hardware/HARDWARE.md) for GPU and CPU setup and limitations.
 See [docs/riscv/RISCV-OVERVIEW.md](docs/riscv/RISCV-OVERVIEW.md) for RISC-V
 extension map, performance tables, and ecosystem status.
 
@@ -46,10 +42,9 @@ extension map, performance tables, and ecosystem status.
 
 | Layer | Algorithm | Notes |
 |-------|-----------|-------|
-| Authentication | Falcon-1024 | 256-bit post-quantum, session disposable |
+| Authentication | Falcon-512 / Falcon-1024 | Key generation defaults to Falcon-1024 |
 | Legacy packet wrapping | ChaCha20-Poly1305 | The key is derived from the transmitted genesis value and is not secret |
 | Remote transport | Secure tunnel recommended | Mining TLS is not ready for deployment; Noise is an experimental Linux pilot with first-use key verification |
-| Quantum resistance | Falcon-512 / 1024 | Falcon-1024 default (2× stronger) |
 
 See [docs/current/security/security-overview.md](docs/current/security/security-overview.md).
 
@@ -66,7 +61,7 @@ See [docs/current/security/security-overview.md](docs/current/security/security-
 | **RISC-V Build** | [docs/riscv/BUILD-RISCV.md](docs/riscv/BUILD-RISCV.md) | Cross-compile & native build guide |
 | **RISC-V Diagrams** | [docs/riscv/RISCV-DIAGRAMS.md](docs/riscv/RISCV-DIAGRAMS.md) | 12 Mermaid architecture diagrams |
 | **Config reference** | [docs/reference/nexus.conf.md](docs/reference/nexus.conf.md) | All config options |
-| **Authentication** | [docs/current/authentication/falcon-integration.md](docs/current/authentication/falcon-integration.md) | Falcon-1024 setup |
+| **Authentication** | [Falcon key generation](docs/current/authentication/falcon-keygen-guide.md) | Falcon-1024 setup |
 | **Security** | [docs/current/security/chacha20-encryption.md](docs/current/security/chacha20-encryption.md) | ChaCha20-Poly1305 details |
 | **TLS / Noise** | [docs/current/security/tls-https.md](docs/current/security/tls-https.md) | Experimental mining transports and outstanding work |
 | **Stateless protocol** | [docs/current/mining-protocols/stateless-mining.md](docs/current/mining-protocols/stateless-mining.md) | Modern push-notification protocol |
@@ -82,6 +77,7 @@ See [docs/current/security/security-overview.md](docs/current/security/security-
 
 ```
 ./NexusMiner [config_file]         Default config: miner.conf
+  -h --help                        Show help
   -c --check                       Check JSON config, then start mining
   -v --version                     Print version
   --create-keys                    Generate Falcon keypair
@@ -92,12 +88,15 @@ See [docs/current/security/security-overview.md](docs/current/security/security-
 The miner parses filenames ending in `.config` as TOML-style configuration;
 other extensions, including the default `miner.conf`, are parsed as JSON.
 `-c` does not validate `.config` files and is not a check-only mode.
+The options that print or write private keys should only be used in a
+private terminal and directory. See the [key generation guide](docs/current/authentication/falcon-keygen-guide.md).
 
 ---
 
 ## Wallet Setup (Solo Mining)
 
-Requires Nexus wallet daemon ≥ 5.0.5, unlocked for mining:
+Use a synchronized [LLL-TAO node](https://github.com/NamecoinGithub/LLL-TAO)
+with a compatible mining protocol and a wallet unlocked for mining:
 
 ```
 -mining                          Enable mining LLP servers

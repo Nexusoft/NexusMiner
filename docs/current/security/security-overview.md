@@ -1,5 +1,12 @@
 # Security Summary: Falcon Handshake and Adaptive Cache Management
 
+> The analysis below records an earlier implementation. Current miners
+> generate Falcon-1024 keys by default. Legacy packet wrapping uses a key
+> derived from the transmitted genesis hash and does not provide transport
+> confidentiality against observers. Use a trusted encrypted tunnel for
+> production remote mining; see [TLS and Noise](tls-https.md) for pilot status
+> and [key generation](../authentication/falcon-keygen-guide.md) for setup.
+
 ## Overview
 
 This document provides a security analysis of the Falcon Handshake and Adaptive Cache Management implementation in NexusMiner.

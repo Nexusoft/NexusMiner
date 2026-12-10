@@ -474,16 +474,16 @@ system/get/info
 2. Falls back to legacy if unsupported
 3. Uses optimal protocol for the connected node
 
-**Example miner.conf (TOML):**
+**Example `miner.config` (TOML):**
 ```toml
 [wallet]
 ip = "127.0.0.1"
-port = 8323  # Stateless mining port
+port = 9323  # Stateless mining port
 
 [mining]
 channel = 1
 genesis = "your_genesis_hash"
-reward_address = "your_nxs_address"
+reward_address = "your_genesis_hash"
 
 [falcon]
 pubkey = "your_falcon_pubkey"
@@ -501,11 +501,8 @@ privkey = "your_falcon_privkey"
 # Enable mining
 mining=1
 
-# Mining port (default: 8323)
-miningport=8323
-
-# Whitelist miner public keys (optional)
-# minerallowkey=<falcon_pubkey_hex>
+# Stateless mining port (default: 9323)
+miningport=9323
 ```
 
 ---
@@ -576,18 +573,17 @@ miningport=8323
 
 ### For Users
 
-**No action required!** The miner automatically:
-- Detects node capabilities
-- Uses best available protocol
-- Falls back gracefully if needed
+Set the miner's `[wallet] port` for the node's listener. `8323` selects
+legacy framing; `9323` selects stateless framing. There is no cross-lane
+fallback. Both lanes use push notifications.
 
 ### For Node Operators
 
 **To enable stateless protocol:**
 1. Update to LLL-TAO with PR #170+
 2. Ensure `mining=1` in nexus.conf
-3. Use `miningport=8323` (default)
-4. Miners will auto-detect and use stateless protocol
+3. Use `miningport=9323` (default)
+4. Configure miners to use the matching stateless lane.
 
 **See:** [docs/upgrade-guides/legacy-to-stateless.md](../../upgrade-guides/legacy-to-stateless.md)
 
