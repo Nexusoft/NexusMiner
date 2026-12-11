@@ -2374,9 +2374,9 @@ This comprehensive flow analysis reference contains:
 **Status:** Complete  
 
 **Related Documents:**
-- [Architecture Overview](../current/architecture-overview.md)
-- [Protocol Specification](../current/protocol-specification.md)
-- [API Reference](../reference/api-reference.md)
+- [Miner architecture](../current/miner/README.md)
+- [Protocol lanes](../PROTOCOL_LANES.md)
+- [Opcode reference](opcodes-reference.md)
 
 ---
 

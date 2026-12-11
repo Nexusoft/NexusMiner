@@ -266,81 +266,18 @@ Offset | Size | Field          | Description
 
 ---
 
-## Auto-Negotiation Process
+## Lane Selection and Mining
 
-The miner automatically detects whether the connected node supports stateless protocol:
+The configured `[wallet] port` selects framing before the connection: `8323`
+selects the legacy lane, while `9323` and other values select the stateless
+lane. The miner does not negotiate or fall back between lanes. Match the node's
+listener and use the TLS destination separately if enabled; see
+[Protocol Lane Architecture](../../PROTOCOL_LANES.md).
 
-### Step 1: Authentication
-```cpp
-// Miner sends MINER_AUTH with genesis-first format
-send_packet(MINER_AUTH, auth_data);
-
-// Wait for MINER_AUTH_RESPONSE
-auto response = recv_packet();
-if (response.opcode == MINER_AUTH_RESPONSE && response.success) {
-    session_established = true;
-}
-```
-
-### Step 2: Protocol Negotiation
-```cpp
-// Attempt stateless protocol
-send_packet(MINER_READY);
-
-// Wait for response with timeout
-auto response = recv_packet_with_timeout(5s);
-
-if (response.opcode == GET_BLOCK) {
-    // ✅ Node supports stateless protocol
-    stateless_mode = true;
-    current_template = parse_template(response.data);
-    start_mining();
-} else {
-    // ❌ Node doesn't support stateless
-    // Fallback to legacy polling
-    stateless_mode = false;
-    start_legacy_polling();
-}
-```
-
-### Step 3: Mining Loop
-
-**Stateless Mode:**
-```cpp
-while (mining) {
-    // Mine current template
-    mine_template(current_template);
-    
-    // Listen for NEW_BLOCK pushes
-    if (packet_received(NEW_BLOCK)) {
-        current_template = parse_template(packet.data);
-        restart_mining();
-    }
-    
-    // Submit found blocks
-    if (block_found) {
-        send_packet(SUBMIT_BLOCK, block_data);
-        wait_for_accept_or_reject();
-    }
-}
-```
-
-**Legacy Mode:**
-```cpp
-while (mining) {
-    // Poll for template periodically
-    sleep(poll_interval);
-    send_packet(GET_ROUND);
-    
-    auto response = recv_packet();
-    if (response.opcode == BLOCK_DATA) {
-        current_template = parse_template(response.data);
-    }
-    
-    // Mine and submit as usual
-    mine_and_submit();
-}
-```
+After authentication and channel selection, both lanes send `MINER_READY` and
+request an initial template with `GET_BLOCK`. Block-available notifications
+trigger template refreshes. See
+[Push Notifications](push-notifications.md) for the current flow.
 
 ---
 
@@ -452,7 +389,7 @@ if (connection_lost) {
 
 Stateless protocol requires:
 - LLL-TAO node with PR #170 or later
-- `miningport` enabled (default: 8323)
+- `miningport` enabled (default: 9323)
 - Falcon authentication enabled
 
 **Check node version:**
@@ -469,21 +406,20 @@ system/get/info
 
 ### Miner Configuration
 
-**No special configuration needed!** The miner automatically:
-1. Attempts stateless protocol
-2. Falls back to legacy if unsupported
-3. Uses optimal protocol for the connected node
+Set `[wallet] port` to match the node's listener: use `9323` for the
+default stateless listener or `8323` for the default legacy listener.
+There is no automatic cross-lane fallback.
 
-**Example miner.conf (TOML):**
+**Example `miner.config` (TOML):**
 ```toml
 [wallet]
 ip = "127.0.0.1"
-port = 8323  # Stateless mining port
+port = 9323  # Stateless mining port
 
 [mining]
 channel = 1
 genesis = "your_genesis_hash"
-reward_address = "your_nxs_address"
+reward_address = "your_genesis_hash"
 
 [falcon]
 pubkey = "your_falcon_pubkey"
@@ -501,11 +437,8 @@ privkey = "your_falcon_privkey"
 # Enable mining
 mining=1
 
-# Mining port (default: 8323)
-miningport=8323
-
-# Whitelist miner public keys (optional)
-# minerallowkey=<falcon_pubkey_hex>
+# Stateless mining port (default: 9323)
+miningport=9323
 ```
 
 ---
@@ -542,12 +475,11 @@ miningport=8323
 
 ### "Falling back to legacy protocol"
 
-**This is normal!** The miner is designed to work with both new and old nodes.
-
-**If you want stateless protocol:**
-- Ensure node supports it (version check)
-- Verify `port = 8323` in miner config
-- Check node logs for stateless protocol messages
+Current miners do not fall back between lanes. If you see this message, check
+the miner version and configuration. For stateless mining, ensure the node's
+stateless listener is enabled and set `[wallet] port = 9323` for the default
+listener. For legacy framing, use `[wallet] port = 8323` and the node's legacy
+listener. Check the node logs if the selected listener is unavailable.
 
 ---
 
@@ -576,18 +508,17 @@ miningport=8323
 
 ### For Users
 
-**No action required!** The miner automatically:
-- Detects node capabilities
-- Uses best available protocol
-- Falls back gracefully if needed
+Set the miner's `[wallet] port` for the node's listener. `8323` selects
+legacy framing; `9323` selects stateless framing. There is no cross-lane
+fallback. Both lanes use push notifications.
 
 ### For Node Operators
 
 **To enable stateless protocol:**
 1. Update to LLL-TAO with PR #170+
 2. Ensure `mining=1` in nexus.conf
-3. Use `miningport=8323` (default)
-4. Miners will auto-detect and use stateless protocol
+3. Use `miningport=9323` (default)
+4. Configure miners to use the matching stateless lane.
 
 **See:** [docs/upgrade-guides/legacy-to-stateless.md](../../upgrade-guides/legacy-to-stateless.md)
 

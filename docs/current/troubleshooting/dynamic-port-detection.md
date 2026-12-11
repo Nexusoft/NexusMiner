@@ -1,5 +1,9 @@
 # Dynamic Port Detection Enhancement
 
+> Historical implementation note. The current miner chooses framing from the
+> configured mining port and does not discover another port from the node.
+> See [Protocol Lanes](../../PROTOCOL_LANES.md) for the current rules.
+
 ## Overview
 
 NexusMiner has been enhanced with comprehensive dynamic port detection and validation capabilities. This feature allows the miner to automatically adapt to and validate the LLP ports assigned by LLL-TAO nodes, providing better diagnostics and flexibility for different network configurations.
@@ -112,10 +116,11 @@ No changes required to existing configurations. The `port` field continues to wo
 
 ### nexus.conf (LLL-TAO Node)
 
-Ensure the `miningport` matches the port configured in `miner.conf`:
+For the legacy lane, ensure `legacyminingport` matches the port configured
+in the miner. The node's `miningport` controls its stateless lane.
 
 ```
-miningport=8323
+legacyminingport=8323
 ```
 
 ## Use Cases
@@ -124,7 +129,7 @@ miningport=8323
 
 The enhanced logging helps confirm that miner and node are using the same port:
 - Miner configured port: 8323 (from miner.conf)
-- Node's miningport: 8323 (from nexus.conf)
+- Node's `legacyminingport`: 8323 (from nexus.conf)
 - Actual connected port: 8323 (detected at runtime)
 
 All three should match for proper operation.
@@ -239,9 +244,9 @@ The enhancement has been tested with:
 
 ## Related Documentation
 
-- [Mining LLP Protocol](mining-llp-protocol.md) - LLP protocol specification
-- [Falcon Authentication](falcon_authentication.md) - Phase 2 authentication
-- [Phase 2 Integration](../PHASE2_INTEGRATION.md) - Phase 2 overview
+- [Mining LLP opcodes](../../reference/opcodes-reference.md) - LLP protocol reference
+- [Falcon authentication](../authentication/falcon-keygen-guide.md) - Current key setup
+- [Phase 2 integration](../authentication/falcon-phase2-integration.md) - Historical overview
 
 ## Summary
 

@@ -1,5 +1,10 @@
 # Security Summary - ChaCha20 Wrapper Implementation
 
+> Historical design notes. The current legacy packet wrapping key is derived
+> from the transmitted genesis hash and is not secret. The claims below about
+> confidential session keys do not describe the current transport. See
+> [Mining TLS and Noise](tls-https.md) for current remote-mining guidance.
+
 ## Overview
 This document summarizes the security aspects of the ChaCha20 wrapper implementation for Falcon public key encryption in the MINER_AUTH_INIT protocol.
 

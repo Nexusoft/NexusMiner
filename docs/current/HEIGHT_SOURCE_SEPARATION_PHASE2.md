@@ -10,10 +10,10 @@
 1. [Clarifying Question Answers (Applied)](#1-clarifying-question-answers-applied)
 2. [TIP vs TARGET Taxonomy — Complete Field Classification](#2-tip-vs-target-taxonomy)
 3. [Bug Analysis — 6 Identified Issues](#3-bug-analysis)
-4. [AdvanceChannelTarget() — Complete Teardown & Removal Assessment](#4-advancechanneltarget-teardown)
-5. [ClientChannelManager — Complete Teardown & Removal Assessment](#5-clientchannelmanager-teardown)
+4. [AdvanceChannelTarget() — Complete Teardown & Removal Assessment](#4-advancechanneltarget--complete-teardown--removal-assessment)
+5. [ClientChannelManager — Complete Teardown & Removal Assessment](#5-clientchannelmanager--complete-teardown--removal-assessment)
 6. [Optimization Paths](#6-optimization-paths)
-7. [New Clarifying Questions for Decision](#7-new-clarifying-questions)
+7. [New Clarifying Questions for Decision](#7-new-clarifying-questions-for-decision)
 
 ---
 

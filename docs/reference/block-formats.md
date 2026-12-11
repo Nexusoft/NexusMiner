@@ -79,9 +79,8 @@ state (TIP); the block header contains the height of the block being *mined* (TA
 NexusMiner uses metadata heights for HeightTracker (staleness detection) and
 `block.nHeight` for ProofHash computation.  They must never be confused.
 
-> **Node**: Only the [NamecoinGithub/LLL-TAO](https://github.com/NamecoinGithub/LLL-TAO)
-> fork (branch `NODE`) sends this 12-byte metadata prefix.  The standard Nexusoft/LLL-TAO
-> node sends raw 216-byte blocks without metadata.
+> **Node:** The [NamecoinGithub/LLL-TAO fork](https://github.com/NamecoinGithub/LLL-TAO)
+> can send this metadata prefix; older nodes may send raw 216-byte blocks without it.
 
 ## Legacy Block Format (220 bytes) — Historical Reference
 

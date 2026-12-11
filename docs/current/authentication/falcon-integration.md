@@ -1,5 +1,9 @@
 # NexusMiner: Falcon-512/1024 Integration Guide
 
+> Historical design notes. The commands, configuration keys, and projections
+> below are not current setup guidance. For a released miner, follow
+> [Falcon key generation](falcon-keygen-guide.md) and [mining setup](../../../configs/README.md).
+
 **Version:** 1.0  
 **Date:** January 2026  
 **Status:** Production Ready
@@ -673,9 +677,9 @@ Both packets are encrypted with ChaCha20-Poly1305 AEAD:
 
 ### NexusMiner Implementation
 
-- `src/LLC/flkey.h` - FLKey class with dual version support
-- `src/config/miner_config.hpp` - Configuration management
-- `src/tools/falcon_keygen.cpp` - Key generation tool
+- [FLKey class](../../../src/LLC/inc/LLC/flkey.h)
+- [Configuration parser](../../../src/config/src/config/config.cpp)
+- [CLI key generation](../../../src/miner_keys.cpp)
 
 ---
 
@@ -683,7 +687,7 @@ Both packets are encrypted with ChaCha20-Poly1305 AEAD:
 
 **Questions or issues?**
 - GitHub Issues: https://github.com/NamecoinGithub/NexusMiner/issues
-- Documentation: https://github.com/NamecoinGithub/NexusMiner/docs
+- [Documentation index](../../README.md)
 
 ---
 

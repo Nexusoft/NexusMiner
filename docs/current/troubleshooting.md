@@ -37,14 +37,13 @@ Common issues and solutions for NexusMiner configuration, mining, and connectivi
    ```ini
    # In nexus.conf:
    mining=1
-   miningport=8323
+   legacyminingport=8323
    ```
 
 3. **Check firewall rules:**
    ```bash
    # Linux
    sudo ufw status
-   sudo ufw allow 8323/tcp
    
    # Check if port is listening
    netstat -tuln | grep 8323
@@ -138,11 +137,17 @@ longer falls back between lanes.
    - Public key and private key must be from same keypair
    - Don't mix Falcon-512 and Falcon-1024 keys
 
-4. **Check node whitelist (if enabled):**
+4. **For a remote miner, check node access rules:** in the node's `nexus.conf`,
+   allow the miner's source IPv4 address on the node's listener port. For
+   example, for a stateless listener on port `9323`:
    ```ini
-   # In nexus.conf:
-   # minerallowkey=<your_falcon_pubkey_hex>
+   llpallowip=192.168.1.50:9323
    ```
+   Replace the address with the source address seen by the node and the port
+   with the actual listener port (for example, `8323` for legacy or `9325`
+   for the default stateless TLS listener). Add a separate entry for each
+   address and port, then restart the node. Entries without a port are ignored;
+   CIDR notation is not supported. Use a trusted encrypted network.
 
 ---
 
@@ -155,7 +160,7 @@ longer falls back between lanes.
 
 **Solution:**
 
-Add genesis hash to miner.conf:
+Add the genesis hash to `miner.config`:
 
 ```toml
 [mining]
@@ -415,8 +420,8 @@ an early signal.
 - Consistent emergencies paired with low hash-rate or zero shares submitted
 
 **See also:**
-- [Channel Management](../mining-protocols/channel-management.md)
-- [Connection Recovery](./cross-validation-recovery.md)
+- [Channel Management](mining-protocols/channel-management.md)
+- [Connection Recovery](troubleshooting/cross-validation-recovery.md)
 - [Template Age Policy](../diagrams/protocols/template-age-policy.md)
 
 ---
@@ -643,7 +648,7 @@ This prevents premature session expiry due to late/replayed ACKs or node-side ra
 
 **Symptoms:**
 ```
-[Config] Error parsing miner.conf: Invalid TOML syntax
+[Config] Error parsing TOML config
 ```
 
 **Solutions:**
@@ -659,22 +664,11 @@ This prevents premature session expiry due to late/replayed ACKs or node-side ra
    key = value  # Missing quotes
    ```
 
-2. **Validate TOML:**
-   ```bash
-   # Online validator: https://www.toml-lint.com/
-   ```
-
-3. **Check JSON syntax:**
-   ```json
-   {
-       "key": "value"  // No trailing comma on last item
-   }
-   ```
-
-4. **Use config validation:**
-   ```bash
-   ./NexusMiner -c miner.conf
-   ```
+2. **Check the extension:** `.config` selects the miner's TOML-style
+   parser; `.conf` selects JSON. In JSON, omit comments and trailing commas.
+3. **Keep secrets local:** Do not paste configuration files containing
+   private keys or passwords into online validators. The miner's `-c` is
+   JSON-only and starts mining after a successful check.
 
 ---
 
@@ -701,7 +695,7 @@ This prevents premature session expiry due to late/replayed ACKs or node-side ra
 
 2. **Use example config:**
    ```bash
-   cp docs/reference/config-examples/stateless-mining.conf miner.conf
+   cp configs/cpu-prime-solo.config miner.config
    # Edit with your values
    ```
 
@@ -718,19 +712,17 @@ This prevents premature session expiry due to late/replayed ACKs or node-side ra
 
 1. **Specify full path:**
    ```bash
-   ./NexusMiner /full/path/to/miner.conf
+   ./NexusMiner /full/path/to/miner.config
    ```
 
 2. **Check file permissions:**
    ```bash
-   ls -l miner.conf
-   chmod 600 miner.conf
+   ls -l miner.config
+   chmod 600 miner.config
    ```
 
-3. **Create default config:**
-   ```bash
-   ./NexusMiner --create-falcon-config
-   ```
+3. **Choose a starter config:** Follow [mining setup](../../configs/README.md)
+   to copy and fill in the matching template.
 
 ---
 
@@ -906,9 +898,9 @@ system/get/info
 ## Additional Resources
 
 ### Detailed Guides
-- **Enhanced Diagnostics:** [enhanced-diagnostics.md](enhanced-diagnostics.md)
-- **Dynamic Port Detection:** [dynamic-port-detection.md](dynamic-port-detection.md)
-- **Cross Validation Recovery:** [cross-validation-recovery.md](cross-validation-recovery.md)
+- **Enhanced Diagnostics:** [enhanced-diagnostics.md](troubleshooting/enhanced-diagnostics.md)
+- **Mining Ports:** [Protocol Lanes](../PROTOCOL_LANES.md)
+- **Cross Validation Recovery:** [cross-validation-recovery.md](troubleshooting/cross-validation-recovery.md)
 
 ### Configuration
 - **Configuration Reference:** [docs/reference/nexus.conf.md](../reference/nexus.conf.md)
@@ -932,7 +924,7 @@ system/get/info
 If you're still having issues:
 
 1. **Check GitHub Issues:**
-   - [NexusMiner Issues](https://github.com/Nexusoft/NexusMiner/issues)
+   - [NexusMiner Issues](https://github.com/NamecoinGithub/NexusMiner/issues)
    - Search for similar problems
 
 2. **Join Telegram:**

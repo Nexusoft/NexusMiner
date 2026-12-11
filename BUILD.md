@@ -25,7 +25,7 @@ sudo apt-get install -y libboost-all-dev libgmp-dev
 
 * **OpenSSL**: Download and run [OpenSSL installer](https://slproweb.com/products/Win32OpenSSL.html)
 * **GMP or MPIR** (required for WITH_PRIME): Install GMP with vcpkg, or download and build [MPIR](http://www.mpir.org/). For MPIR, copy gmp*.lib and mpir.lib to NexusMiner/libs
-* **boost** (required for WITH_PRIME): Download from [https://www.boost.org/users/download/](https://www.boost.org/users/download/) and extract to C:\boost
+* **Boost** (required for WITH_PRIME): Download from [Boost](https://www.boost.org/users/download/) and extract to `C:\boost`
 * **Visual Studio** or **MinGW** with CMake
 
 **Note:** The release workflow uses vcpkg's GMP with MSVC. NOMINMAX and _CRT_SECURE_NO_WARNINGS are set automatically by the build system.
@@ -35,11 +35,11 @@ sudo apt-get install -y libboost-all-dev libgmp-dev
 ```bash
 git clone https://github.com/NamecoinGithub/NexusMiner.git
 cd NexusMiner
-git checkout STATELESS-MINER-HEAD
-mkdir build && cd build
 ```
 
-**Note:** `STATELESS-MINER-HEAD` is the development branch with the latest stateless mining protocol features. For stable releases, check the [releases page](https://github.com/NamecoinGithub/NexusMiner/releases) and checkout a specific release tag instead (e.g., `git checkout v<version>`).
+This checks out the default `MINER` branch. To build a published version,
+use its exact tag from the [releases page](https://github.com/NamecoinGithub/NexusMiner/releases),
+for example `git switch --detach NexusMiner-1.5.2`.
 
 ## Build Options
 
@@ -50,6 +50,7 @@ The following CMake options control which features are built:
 | `WITH_PRIME` | OFF | Prime mining (requires Boost + GMP/MPIR) |
 | `WITH_GPU_CUDA` | OFF | Nvidia GPU mining (requires CUDA Toolkit) |
 | `WITH_GPU_AMD` | OFF | AMD GPU mining (requires HIP + ROCm) |
+| `WITH_GPU_HOST_STUBS` | OFF | Host-side GPU tests without CUDA; not a mining build |
 | `NEXUSMINER_STATIC_OPENSSL` | ON (OFF on macOS) | Link OpenSSL statically |
 
 Explicitly requested CUDA or Prime support requires its build dependencies;
@@ -74,7 +75,7 @@ AMD Prime support remains experimental; AMD hash mining is not supported.
 Compilation and host-only tests do **not** demonstrate GPU mining works. To
 verify a Linux GPU release, run it on a machine with a supported GPU, a
 compatible driver and runtime libraries, and test the intended mining channel
-against a node or pool. Toolkit/driver compatibility and the recipient's GPU
+against a compatible node. Toolkit/driver compatibility and the recipient's GPU
 architecture also matter. The `gpu-host-stubs` preset does not build real
 GPU kernels and is not a GPU-mining release.
 
@@ -86,66 +87,66 @@ credit stale results to replacement work.
 
 ## Build Commands
 
-All builds use the same basic structure. From the `build` directory, run cmake with your desired options, then make:
+Run these commands from the repository root. Each variant uses a separate build directory.
 
 ### CPU Prime only
 ```bash
-cmake -DCMAKE_BUILD_TYPE=Release -DWITH_PRIME=On .. && make -j$(nproc)
+cmake -S . -B build/cpu-prime -DCMAKE_BUILD_TYPE=Release -DWITH_PRIME=ON
+cmake --build build/cpu-prime --parallel --config Release
 ```
 
 ### Nvidia GPU + Prime
 ```bash
-cmake -DCMAKE_BUILD_TYPE=Release -DWITH_GPU_CUDA=On -DWITH_PRIME=On .. && make -j$(nproc)
+cmake -S . -B build/cuda-prime -DCMAKE_BUILD_TYPE=Release -DWITH_GPU_CUDA=ON -DWITH_PRIME=ON
+cmake --build build/cuda-prime --parallel --config Release
 ```
 
 ### AMD GPU + Prime (experimental)
 ```bash
-cmake -DCMAKE_BUILD_TYPE=Release -DWITH_GPU_AMD=On -DWITH_PRIME=On .. && make -j$(nproc)
+cmake -S . -B build/amd-prime -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ \
+      -DCMAKE_BUILD_TYPE=Release -DWITH_GPU_AMD=ON -DWITH_PRIME=ON
+cmake --build build/amd-prime --parallel --config Release
 ```
 
 ### Hash channel only (no Prime, no GPU)
 ```bash
-cmake -DCMAKE_BUILD_TYPE=Release .. && make -j$(nproc)
+cmake -S . -B build/cpu-hash -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cpu-hash --parallel --config Release
 ```
 
 ## CMake Presets
 
-NexusMiner provides CMake presets for quick configuration. Use `cmake --preset <name>` to configure and `cmake --build --preset <name>` to build:
+Presets require CMake 3.25 or newer. Install Ninja for presets other than
+`windows-msvc`. Use `cmake --preset <name>` to configure and
+`cmake --build --preset <name>` to build.
 
 ### Available Presets
 
 | Preset | Description |
 |--------|-------------|
-| `debug` | Debug build with sanitizers |
+| `debug` | Debug build with compile commands export |
 | `release` | Standard release build |
 | `gpu-cuda` | Release with CUDA GPU support |
 | `gpu-cuda-prime` | Release with CUDA GPU and PRIME support |
+| `gpu-host-stubs` | Host-side GPU tests without a CUDA toolkit |
 | `tsan` | Debug build with ThreadSanitizer |
 | `windows-msvc` | Windows build with MSVC (Windows only) |
 | `windows-mingw-cross` | Linux-hosted Windows cross build (MinGW-w64, PRIME enabled) |
 | `macos` | macOS build with dynamic OpenSSL (macOS only) |
-| `riscv` | RISC-V build with hardware acceleration |
+| `riscv` | RISC-V build targeting RVV, Zbkb, and Zbkc |
 
 ### RISC-V Build
 
-For RISC-V platforms with Zbkb/Zbkc (bit manipulation) and RVV (vector) extensions:
+On a native RISC-V system supporting RVV 1.0 and Zbkb/Zbkc:
 
 ```bash
 cmake --preset riscv
 cmake --build --preset riscv
 ```
 
-This preset enables:
-- **Zbkb/Zbkc extensions**: Hardware-accelerated ChaCha20 encryption (OpenSSL automatically uses these)
-- **RVV extensions**: SIMD vector operations for SHA-256 hashing in hash channel mining
-- **Target architecture**: `rv64gcv_zbkb_zbkc` (64-bit RISC-V with compressed, vectors, and bit manipulation)
-
-**Requirements:**
-- RISC-V hardware or emulator (e.g., QEMU with RVV support)
-- RISC-V-capable compiler (GCC 12+ or Clang 14+ with RISC-V target)
-- OpenSSL built with RISC-V support (detects Zbkb/Zbkc at runtime)
-
-**Note:** ChaCha20Wrapper requires no code changes - OpenSSL automatically routes to hardware Zbkb/Zbkc instructions when available. Falcon and LLP are already portable C/C++ code.
+The preset sets `-march=rv64gcv_zbkb_zbkc`; it does not select a cross-compiler
+or enable Prime. See the [RISC-V build guide](docs/riscv/BUILD-RISCV.md) for
+toolchain selection, QEMU, and scalar targets.
 
 ### Linux-hosted Windows Cross Build (MinGW-w64)
 
@@ -164,11 +165,12 @@ To stage a portable ZIP bundle with configs and checksums:
 
 ## AMD GPU Build Notes
 
-Prime mining with Radeon RX6000 series GPUs is currently experimental on Linux. The [ROCm](https://rocmdocs.amd.com/en/latest/Installation_Guide/Installation_new.html) toolkit is required. ROCm uses a special version of clang whose path must be passed to cmake:
+Prime mining with Radeon RX6000 series GPUs is currently experimental on Linux. The [ROCm](https://rocm.docs.amd.com/en/latest/deploy/linux/index.html) toolkit is required. ROCm uses a special version of clang whose path must be passed to CMake:
 
 ```bash
-cmake -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ -DCMAKE_BUILD_TYPE=Release -DWITH_GPU_AMD=On -DWITH_PRIME=On ..
-make -j$(nproc)
+cmake -S . -B build/amd-prime -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ \
+      -DCMAKE_BUILD_TYPE=Release -DWITH_GPU_AMD=ON -DWITH_PRIME=ON
+cmake --build build/amd-prime --parallel
 ```
 
 ### Arch Linux
@@ -176,18 +178,18 @@ make -j$(nproc)
 When using Arch Linux, you may need to explicitly specify OpenSSL paths:
 
 ```bash
-cmake -DOPENSSL_ROOT_DIR=/usr \
+cmake -S . -B build/amd-prime -DOPENSSL_ROOT_DIR=/usr \
       -DOPENSSL_SSL_LIBRARY=/usr/lib/libssl.so \
       -DOPENSSL_CRYPTO_LIBRARY=/usr/lib/libcrypto.so \
       -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ \
       -DCMAKE_BUILD_TYPE=Release \
       -DWITH_GPU_AMD=On \
-      -DWITH_PRIME=On ..
+      -DWITH_PRIME=ON
 ```
 
 ## Requirements
 
-* **CMake**: 3.21 or later
+* **CMake**: 3.21 or later (3.25 or later for presets)
 * **C++20 compiler**
 * **OpenSSL**: 1.1.1 or 3.0+ (auto-detected)
 * **CUDA Toolkit** (optional, for Nvidia GPU mining)
@@ -234,5 +236,5 @@ include it. See [configs/README.md](configs/README.md) for Noise and TLS setup.
 
 The workflow builds kernels and runs host tests, but has no GPU hardware and
 does not validate mining. Treat GPU builds as experimental until tested on
-the intended hardware and pool or node. AMD GPU and macOS GPU artifacts are
+the intended hardware and node. AMD GPU and macOS GPU artifacts are
 not produced by these workflows.

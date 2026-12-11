@@ -1,12 +1,12 @@
 # Mining setup
 
-Start with **one** of these solo-mining templates. Both connect to a Nexus node
-on the same computer; neither is a pool configuration.
+Start with **one** of these solo-mining templates. They connect to a Nexus node
+on the same computer and are not pool configurations.
 
 | What you want to mine | Required binary | Start with |
 |---|---|---|
 | Channel 1: CPU Prime | CPU Prime build for your OS | `cpu-prime-solo.config` |
-| Channel 2: CPU Hash | CPU Prime build for your OS | `cpu-hash-solo.config` |
+| Channel 2: CPU Hash | CPU Prime or CPU Hash build for your OS | `cpu-hash-solo.config` |
 | Channel 2: NVIDIA GPU Hash | NVIDIA CUDA hash build for Linux or Windows | `gpu-hash-solo.config` |
 | Channel 1: NVIDIA GPU Prime | NVIDIA CUDA Prime build, if available | `gpu-prime-solo.config` |
 
@@ -32,8 +32,8 @@ build does not establish that it mines correctly.
    or `.\NexusMiner.exe --create-keys` in Windows PowerShell. Copy the full
    PUBLIC KEY and PRIVATE KEY hex strings into `[falcon] pubkey` and `privkey`
    respectively. Ignore the JSON snippet printed by the command when editing
-   these `.config` files. If the node uses a miner key whitelist, its operator
-   must authorize the public key. **Never share the private key**.
+   these `.config` files. The command's Falcon-512 banner is outdated: it
+   generates Falcon-1024 keys. **Never share the private key**.
 4. Copy the chosen template to `miner.config` next to the executable and edit
    the copy. For CPU Prime, adjust `[workers] count` for your CPU. For GPU
    Hash, start with `count = 1` and `[gpu] device = 0`. Keep the `.config`
@@ -58,13 +58,11 @@ any node whitelist; do not post your private key when asking for help.
 
 ## Other examples
 
-Most miners only need the two files above. The other templates are retained
-for reference, not as additional required steps:
+Most miners only need a starter from the table. These profiles are not
+additional required steps:
 
-- `cpu-hash-solo.config`: CPU Hash, useful for testing.
 - `cpu-prime-performance.config` and `gpu-hash-performance.config`: alternate
   starting values, not guaranteed performance improvements.
-- `gpu-prime-solo.config`: experimental; requires a GPU Prime-enabled binary.
 - `cpu-gpu-*-hybrid.config`: compatibility examples; despite their filenames,
   each creates only one worker type. See comments in each file.
 - `ssl-remote-*.config`: lab templates for matching experimental node and

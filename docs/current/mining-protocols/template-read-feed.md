@@ -271,7 +271,6 @@ The interface provides detailed logging at multiple levels:
 ### New Files
 - `src/protocol/inc/protocol/mining_template_interface.hpp` - Interface definition
 - `src/protocol/src/protocol/mining_template_interface.cpp` - Implementation
-- `docs/mining_template_read_feed_system.md` - This documentation
 
 ### Modified Files
 - `src/protocol/inc/protocol/solo.hpp` - Added template interface member

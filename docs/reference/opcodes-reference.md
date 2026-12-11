@@ -8,7 +8,7 @@ Complete reference for all opcodes used in NexusMiner's LLP (Lower Level Protoco
 2. [Mirror-Mapped Stateless Opcodes](#mirror-mapped-stateless-opcodes)
 3. [Stateless Mining Opcodes](#stateless-mining-opcodes)
 4. [Legacy Mining Opcodes](#legacy-mining-opcodes)
-5. [Authentication Opcodes](#authentication-opcodes)
+5. [Authentication Opcodes](#authentication-opcodes-legacy)
 6. [Session Management](#session-management)
 7. [Block Submission](#block-submission)
 
@@ -21,7 +21,7 @@ Complete reference for all opcodes used in NexusMiner's LLP (Lower Level Protoco
 - **Range:** 0xD000 - 0xD0FF
 - **Formula:** `statelessOpcode = 0xD000 | legacyOpcode`
 - **Byte Order:** Big-endian (network order)
-- **Introduced:** LLL-TAO PR #198, NexusMiner v1.6+
+- **Available in:** NexusMiner 1.5.2 with a compatible LLL-TAO node
 - **Port-Based Selection:** Automatically selected when connecting to stateless mining port
 
 **Mirror Mapping Examples:**
@@ -270,7 +270,7 @@ The following opcodes were removed in the mirror-mapped protocol as they are now
 - **Legacy lane:** 8-bit-framed GET_BLOCK/BLOCK_DATA with the same template semantics
 - **Miner accepts only the configured lane framing:** wrong-lane packets are rejected
 
-**See:** [docs/current/mining-protocols/stateless-mining.md](stateless-mining.md)
+**See:** [docs/current/mining-protocols/stateless-mining.md](../current/mining-protocols/stateless-mining.md)
 
 ---
 
@@ -643,7 +643,7 @@ keepalive_interval = 24  # Hours (1-168)
 
 ## References
 
-- **Stateless Protocol:** [docs/current/mining-protocols/stateless-mining.md](stateless-mining.md)
+- **Stateless Protocol:** [docs/current/mining-protocols/stateless-mining.md](../current/mining-protocols/stateless-mining.md)
 - **Genesis-First Auth:** [docs/current/authentication/genesis-first-protocol.md](../current/authentication/genesis-first-protocol.md)
 - **Configuration:** [docs/reference/nexus.conf.md](nexus.conf.md)
 - **Node Implementation:** LLL-TAO PR #170

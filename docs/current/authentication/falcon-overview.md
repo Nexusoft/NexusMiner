@@ -1,5 +1,7 @@
 # PR Summary: Unified Hybrid Falcon Signature Protocol Implementation
 
+> Historical PR summary. For current setup, see [Falcon key generation](falcon-keygen-guide.md).
+
 ## Overview
 
 This PR implements a **Unified Hybrid Falcon Signature Protocol** with an external wrapper for block submission, building upon PR #24 (Phase 2 Direct MINER_AUTH_RESPONSE Protocol). The implementation provides a centralized, optimized, and thread-safe interface for all Falcon-512 signature operations in NexusMiner.

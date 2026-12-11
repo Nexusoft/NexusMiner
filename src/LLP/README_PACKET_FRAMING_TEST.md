@@ -16,39 +16,14 @@ Unit test harness for the LLP packet framing parser that validates TCP stream ha
 
 ### Quick Run
 ```bash
-# From repository root
-g++ -std=c++17 \
-    -I. -I./src -I./src/network/inc -I./src/LLP/inc -I./src/LLC/inc \
-    -I./build/_deps/spdlog-src/include \
-    -I./build/_deps/asio-src/asio/include \
-    -I./include \
-    -DASIO_STANDALONE \
-    src/LLP/packet_framing_test.cpp -o packet_framing_test
-
-./packet_framing_test
+# From the repository root, after installing the build prerequisites.
+cmake -S . -B build/framing -DCMAKE_BUILD_TYPE=Release
+cmake --build build/framing --target packet_framing_test --config Release
+ctest --test-dir build/framing -C Release --output-on-failure -R '^packet_framing_test$'
 ```
 
-### Expected Output
-```
-========================================
-LLP Packet Framing Test Suite
-Testing TCP fragmentation handling
-========================================
-
-Test 1: Complete packet in single receive
-  [PASS] Complete packet parsed successfully
-
-...
-
-========================================
-Test Summary
-========================================
-Tests run:    20
-Tests passed: 20
-Tests failed: 0
-Success rate: 100%
-========================================
-```
+Use `ctest -V` with the same test directory and filter to see individual
+cases and the test summary.
 
 ## Test Cases
 
@@ -93,6 +68,6 @@ test_my_new_case();
 ```
 
 ## See Also
-- `src/LLP/packet.hpp` - Packet parsing implementation
-- `src/worker_manager.cpp` - Production accumulator usage
-- `src/protocol_lane.hpp` - Protocol lane definitions
+- [Build prerequisites](../../BUILD.md#prerequisites)
+- [Protocol lanes](../../docs/PROTOCOL_LANES.md)
+- [Protocol lane definitions](../protocol_lane.hpp)

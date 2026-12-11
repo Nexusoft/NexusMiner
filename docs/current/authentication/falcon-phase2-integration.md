@@ -1,5 +1,8 @@
 # Phase 2 Falcon Miner Integration
 
+> Historical integration notes. For a released miner use [mining setup](../../../configs/README.md)
+> and [Protocol Lanes](../../PROTOCOL_LANES.md).
+
 ## Overview
 
 This document describes the Phase 2 integration between NexusMiner and LLL-TAO's stateless Falcon-driven mining protocol.
@@ -462,9 +465,9 @@ Get new block
 
 ## References
 
-- LLL-TAO Phase 2 Implementation: `src/LLP/stateless_miner.cpp`
-- Falcon Auth Interface: `src/LLP/include/falcon_auth.h`
-- Miner Protocol: `src/LLP/types/miner.h`
+- LLL-TAO: [Stateless miner](https://github.com/NamecoinGithub/LLL-TAO/blob/NODE5/src/LLP/stateless_miner.cpp)
+- LLL-TAO: [Falcon auth interface](https://github.com/NamecoinGithub/LLL-TAO/blob/NODE5/src/LLP/include/falcon_auth.h)
+- LLL-TAO: [Miner protocol](https://github.com/NamecoinGithub/LLL-TAO/blob/NODE5/src/LLP/types/miner.h)
 
 ## Troubleshooting
 
