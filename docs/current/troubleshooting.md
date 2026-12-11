@@ -137,9 +137,17 @@ longer falls back between lanes.
    - Public key and private key must be from same keypair
    - Don't mix Falcon-512 and Falcon-1024 keys
 
-4. **For a remote miner, check node access rules:** use the
-   [port-scoped node allowlist](https://github.com/NamecoinGithub/LLL-TAO/blob/NODE5/docs/reference/nexus.conf.md#llpallowip)
-   through a trusted encrypted network.
+4. **For a remote miner, check node access rules:** in the node's `nexus.conf`,
+   allow the miner's source IPv4 address on the node's listener port. For
+   example, for a stateless listener on port `9323`:
+   ```ini
+   llpallowip=192.168.1.50:9323
+   ```
+   Replace the address with the source address seen by the node and the port
+   with the actual listener port (for example, `8323` for legacy or `9325`
+   for the default stateless TLS listener). Add a separate entry for each
+   address and port, then restart the node. Entries without a port are ignored;
+   CIDR notation is not supported. Use a trusted encrypted network.
 
 ---
 
