@@ -34,9 +34,10 @@ attractive because:
 | **RVA23** | Adds Zksh, Zknd/Zkne, Zbkb/Zbkc, Zkr — full crypto suite |
 | **rv64gcv\_zbkb\_zbkc** | Target of the `riscv` preset; for cross-compilation, select the [cross-toolchain](BUILD-RISCV.md#3-cross-compilation) |
 
-NexusMiner compiles to `rv64gcv_zk` (RVA22 + full Zk suite).  Older silicon
-that only supports `rv64gc` falls back to the scalar C++ path automatically at
-runtime via `arch::detect()`.
+The `riscv` preset applies `rv64gcv_zbkb_zbkc` to the entire build. Runtime
+detection cannot make that binary safe on hardware without RVV 1.0, Zbkb, or
+Zbkc. Use a [separate scalar build](BUILD-RISCV.md#4-native-compilation-on-risc-v-hardware)
+for such hardware.
 
 ---
 
@@ -73,8 +74,8 @@ graph TD
 
 ## 4. Architecture Overview
 
-NexusMiner maps each workload to the best available RISC-V extension, with a
-scalar C++ fallback for everything.
+The following diagram illustrates workload mapping. Scalar code paths do not
+remove the preset binary's ISA requirements described above.
 
 ### Diagram 2 — NexusMiner Workload → RISC-V Extension Mapping
 

@@ -56,6 +56,10 @@ gantt
 
 ## Diagram 9 — Runtime Architecture Dispatch
 
+Runtime dispatch cannot make a binary built with the `riscv` preset safe on a
+CPU missing its required extensions. Use a separate scalar build as described
+in [BUILD-RISCV.md](BUILD-RISCV.md#7-instruction-set-compatibility).
+
 ```mermaid
 flowchart TD
     START["NexusMiner startup"] --> DETECT["arch::detect() — call_once"]
@@ -86,8 +90,8 @@ sequenceDiagram
     participant M as NexusMiner (rv64)
     participant N as Nexus Node
 
-    HW->>M: Launch binary (rv64gcv_zk ELF)
-    M->>M: arch::detect() → has_rvv=true, has_zksh=true
+    HW->>M: Launch binary (rv64gcv_zbkb_zbkc ELF)
+    M->>M: arch::detect() → has_rvv=true
     M->>M: Select worker_hash_rvv backend
     M->>N: TCP connect :9323 (Stateless lane)
     M->>N: MINER_AUTH_INIT [Falcon-1024 pubkey, ChaCha20 wrapped]
@@ -127,19 +131,18 @@ Actual results will vary by silicon and clock speed.*
 
 ## Diagram 12 — CMake Option Decision Tree for RISC-V
 
+For Prime mining, add `-DWITH_PRIME=ON` to the configure command and install
+target Boost and GMP. See [the build guide](BUILD-RISCV.md) for prerequisites
+and native builds. For the scalar build, ensure the compiler defaults or
+explicit ISA flags are compatible with the target hardware.
+
 ```mermaid
 flowchart TD
-    START2["cmake --preset ?"] --> Q1{Target arch?}
-    Q1 -->|"native x86/ARM"| NATIVE["Use: linux-release\nor macos-release preset"]
-    Q1 -->|"RISC-V cross"| CROSS["Use: riscv preset with cross-toolchain"]
-    CROSS --> Q2{RVV available\nin toolchain?}
-    Q2 -->|"Yes (-march=rv64gcv_zk works)"| Q3{Prime mining?}
-    Q2 -->|"No (older GCC <12)"| FALLBACK2["Add: -DRISCV_RVV_ENABLED=OFF\nScalar only"]
-    Q3 -->|"Yes"| FULL["cmake -DRISCV_ENABLED=ON -DWITH_PRIME=ON"]
-    Q3 -->|"Hash only"| HASH2["cmake -DRISCV_ENABLED=ON\n(no WITH_PRIME)"]
-    FULL --> BUILD["cmake --build build-riscv -j$(nproc)"]
-    HASH2 --> BUILD
-    FALLBACK2 --> BUILD
+    START2["RISC-V cross-build"] --> Q1{"Target and compiler support\nRVV 1.0, Zbkb and Zbkc?"}
+    Q1 -->|"Yes"| VECTOR["cmake --preset riscv\n--toolchain cmake/toolchains/riscv64-linux-gnu.cmake"]
+    VECTOR --> BUILD["cmake --build --preset riscv"]
+    Q1 -->|"No"| SCALAR["cmake -S . -B build/riscv-scalar\n--toolchain cmake/toolchains/riscv64-linux-gnu.cmake"]
+    SCALAR --> SCALAR_BUILD["cmake --build build/riscv-scalar --parallel"]
 ```
 
 ---
